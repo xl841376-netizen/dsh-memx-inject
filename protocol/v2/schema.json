@@ -1,0 +1,1958 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/xl841376-netizen/dsh-memx-inject/main/protocol/v2/schema.json",
+  "title": "dsh-memx protocol v2",
+  "description": "Wire protocol for dsh-memx. Validate each message against the named $defs entry; see protocol/v2/README.md.",
+  "$defs": {
+    "Protocol": {
+      "const": 2
+    },
+    "Scope": {
+      "type": "object",
+      "properties": {
+        "org": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "kernel": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "minProperties": 1
+    },
+    "Owner": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "agent",
+            "system"
+          ]
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "kind",
+        "id"
+      ]
+    },
+    "Verify": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "expect": {
+          "type": "string"
+        },
+        "check": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "minProperties": 1
+    },
+    "FailureMatch": {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "arguments_contains": {
+          "type": "string"
+        },
+        "arguments_regex": {
+          "type": "string"
+        },
+        "error_regex": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "minProperties": 1
+    },
+    "Source": {
+      "type": "object",
+      "properties": {
+        "doc_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "heading": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "turn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true,
+      "minProperties": 1
+    },
+    "Evidence": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "tool_failure",
+            "tool_success",
+            "user_correction",
+            "verification",
+            "feedback",
+            "imported",
+            "other"
+          ]
+        },
+        "session": {
+          "type": "string"
+        },
+        "turn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "signature": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "event_id",
+        "type",
+        "observed_at"
+      ]
+    },
+    "Relation": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "supports",
+            "contradicts",
+            "derived_from",
+            "related_to"
+          ]
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "type",
+        "target"
+      ]
+    },
+    "Claim": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fact_key": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "fact",
+            "constraint",
+            "procedure",
+            "negative_result",
+            "episodic"
+          ]
+        },
+        "memory_class": {
+          "type": "string",
+          "enum": [
+            "retrieval",
+            "core"
+          ]
+        },
+        "strength": {
+          "type": "string",
+          "enum": [
+            "hard",
+            "soft"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "gist": {
+          "type": "string"
+        },
+        "applies_when": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "must": {
+          "type": "string"
+        },
+        "must_not": {
+          "type": "string"
+        },
+        "instead": {
+          "type": "string"
+        },
+        "because": {
+          "type": "string"
+        },
+        "symptom": {
+          "type": "string"
+        },
+        "failure_match": {
+          "$ref": "#/$defs/FailureMatch"
+        },
+        "verify": {
+          "$ref": "#/$defs/Verify"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "owner": {
+          "$ref": "#/$defs/Owner"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": [
+            "private",
+            "shared",
+            "global"
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "uncertain",
+            "refuted",
+            "superseded"
+          ]
+        },
+        "review_status": {
+          "type": "string",
+          "enum": [
+            "unreviewed",
+            "approved",
+            "rejected"
+          ]
+        },
+        "authority": {
+          "type": "string",
+          "enum": [
+            "user",
+            "verified",
+            "imported",
+            "inferred"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "importance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "evidence_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "minItems": 1
+        },
+        "last_used_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "use_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "valid_from": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "valid_to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "verified_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "invalidated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "supersedes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "superseded_by": {
+          "type": "string"
+        },
+        "relations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Relation"
+          }
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory_limit_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "score": {
+          "type": "number"
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "match_reason": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "situation": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string"
+        },
+        "lesson": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "id",
+        "version",
+        "fact_key",
+        "kind",
+        "memory_class",
+        "strength",
+        "title",
+        "status",
+        "scope",
+        "visibility",
+        "evidence_count",
+        "tokens"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "fact",
+                  "negative_result",
+                  "episodic"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "source",
+              "evidence",
+              "observed_at"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "negative_result"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "applies_when",
+              "symptom",
+              "must_not",
+              "instead",
+              "verify"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "negative_result"
+              },
+              "strength": {
+                "const": "hard"
+              }
+            },
+            "required": [
+              "kind",
+              "strength"
+            ]
+          },
+          "then": {
+            "required": [
+              "failure_match"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "episodic"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "situation",
+              "action",
+              "result",
+              "lesson"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "memory_class": {
+                "const": "core"
+              }
+            },
+            "required": [
+              "memory_class"
+            ]
+          },
+          "then": {
+            "required": [
+              "memory_limit_tokens"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "constraint",
+                  "procedure"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "applies_when"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "constraint"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "must"
+                ]
+              },
+              {
+                "required": [
+                  "must_not"
+                ]
+              },
+              {
+                "required": [
+                  "instead"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "ToolContext": {
+      "type": "object",
+      "properties": {
+        "call_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "arguments_excerpt": {
+          "type": "string"
+        },
+        "is_error": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "result_excerpt": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "is_error"
+      ]
+    },
+    "RecentContext": {
+      "type": "object",
+      "properties": {
+        "users": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "additionalProperties": true,
+            "required": [
+              "text"
+            ]
+          }
+        },
+        "assistant": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "time": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "additionalProperties": true,
+          "required": [
+            "text"
+          ]
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ToolContext"
+          }
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "Context": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "turn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "main",
+            "subagent",
+            "side",
+            "rewind"
+          ]
+        },
+        "parent_session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "as_of": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "recent": {
+          "$ref": "#/$defs/RecentContext"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "session_id",
+        "turn",
+        "step",
+        "scope",
+        "recent"
+      ]
+    },
+    "RetrieveRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "retrieve"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "context": {
+          "$ref": "#/$defs/Context"
+        },
+        "k": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "budget": {
+          "type": "object",
+          "properties": {
+            "tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_per_claim": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": true,
+          "required": [
+            "tokens"
+          ]
+        },
+        "render": {
+          "type": "object",
+          "properties": {
+            "format": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": true,
+          "required": [
+            "format",
+            "version"
+          ]
+        },
+        "tokenizer": {
+          "type": "string"
+        },
+        "exclude": {
+          "type": "object",
+          "properties": {
+            "claim_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "fact_keys": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "context",
+        "k",
+        "budget",
+        "render",
+        "tokenizer"
+      ]
+    },
+    "Guard": {
+      "type": "object",
+      "properties": {
+        "claim_id": {
+          "type": "string"
+        },
+        "match": {
+          "type": "object",
+          "properties": {
+            "tool": {
+              "type": "string"
+            },
+            "arguments_contains": {
+              "type": "string"
+            },
+            "arguments_regex": {
+              "type": "string"
+            },
+            "exit_code": {
+              "type": "integer"
+            },
+            "error_regex": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true,
+          "required": [
+            "tool"
+          ],
+          "minProperties": 1
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "instead": {
+          "type": "string"
+        },
+        "verify": {
+          "$ref": "#/$defs/Verify"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "claim_id",
+        "match",
+        "decision"
+      ]
+    },
+    "RetrieveResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "retrieve"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "server_time": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "service_version": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tokenizer": {
+          "type": "string"
+        },
+        "claims": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Claim"
+          }
+        },
+        "guards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Guard"
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "elapsed_ms": {
+              "type": "number"
+            },
+            "query_tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "budget_used": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "server_time",
+        "claims"
+      ]
+    },
+    "ObserveEvent": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "tool_failure",
+            "tool_success",
+            "user_correction",
+            "verification",
+            "feedback",
+            "imported",
+            "other"
+          ]
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "turn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "event_id",
+        "type",
+        "observed_at",
+        "payload"
+      ]
+    },
+    "ObserveRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "observe"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ObserveEvent"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "events"
+      ]
+    },
+    "ObserveResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "observe"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "accepted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duplicates": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "event_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "accepted",
+        "duplicates"
+      ]
+    },
+    "GuardRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "guard"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "object",
+          "properties": {
+            "call_id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "arguments": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "turn": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "step": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": true,
+          "required": [
+            "name",
+            "arguments"
+          ]
+        },
+        "context": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "tool"
+      ]
+    },
+    "GuardResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "guard"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "instead": {
+          "type": "string"
+        },
+        "verify": {
+          "$ref": "#/$defs/Verify"
+        },
+        "claim_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "decision"
+      ]
+    },
+    "FeedbackRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "feedback"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "claim_id": {
+                "type": "string"
+              },
+              "session_id": {
+                "type": "string"
+              },
+              "turn": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "step": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "used",
+                  "ignored",
+                  "misapplied",
+                  "verified",
+                  "refuted"
+                ]
+              },
+              "note": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "additionalProperties": true,
+            "required": [
+              "claim_id",
+              "outcome",
+              "at"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "items"
+      ]
+    },
+    "FeedbackResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "feedback"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "accepted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duplicates": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "accepted",
+        "duplicates"
+      ]
+    },
+    "HealthRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "health"
+        },
+        "request_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id"
+      ]
+    },
+    "HealthResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "health"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "server_time": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "service_version": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tokenizer": {
+          "type": "string"
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "max_request_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_response_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_claims": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "server_time",
+        "service_version",
+        "capabilities",
+        "tokenizer"
+      ]
+    },
+    "ForgetRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "forget"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "targets": {
+          "type": "object",
+          "properties": {
+            "claim_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "fact_keys": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "scope": {
+              "$ref": "#/$defs/Scope"
+            }
+          },
+          "additionalProperties": true,
+          "minProperties": 1
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "soft",
+            "hard"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "targets",
+        "mode"
+      ]
+    },
+    "ForgetResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "forget"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tombstoned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "forgotten_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "removed",
+        "tombstoned"
+      ]
+    },
+    "HistoryRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "history"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "claim_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id"
+      ]
+    },
+    "HistoryResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "history"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "claim_id": {
+                "type": "string"
+              },
+              "versions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "transitions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "actor": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "additionalProperties": true,
+            "required": [
+              "claim_id",
+              "versions",
+              "transitions"
+            ]
+          }
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "items"
+      ]
+    },
+    "ExportRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "export"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "format": {
+          "type": "string"
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "scope"
+      ]
+    },
+    "ExportResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "export"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "schema_version": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "file": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "format",
+        "schema_version"
+      ]
+    },
+    "ReviewRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "review"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "claim_id": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "approve",
+            "reject",
+            "needs_changes"
+          ]
+        },
+        "reviewer": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "claim_id",
+        "action"
+      ]
+    },
+    "ReviewResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "review"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "claim_id": {
+          "type": "string"
+        },
+        "review_status": {
+          "type": "string",
+          "enum": [
+            "approved",
+            "rejected",
+            "unreviewed"
+          ]
+        },
+        "reviewer": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "claim_id",
+        "review_status"
+      ]
+    },
+    "SearchRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "search"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "k": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "query",
+        "scope"
+      ]
+    },
+    "SearchResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "search"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "claims": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Claim"
+          }
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "claims"
+      ]
+    },
+    "ReadRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "read"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "claim_id": {
+          "type": "string"
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "claim_id"
+      ]
+    },
+    "ReadResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "read"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "claim": {
+          "$ref": "#/$defs/Claim"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "claim"
+      ]
+    },
+    "RememberRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "remember"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "claim": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "fact",
+                "constraint",
+                "procedure",
+                "negative_result",
+                "episodic"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "scope": {
+              "$ref": "#/$defs/Scope"
+            }
+          },
+          "additionalProperties": true,
+          "required": [
+            "kind",
+            "title",
+            "scope"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          }
+        },
+        "requested_by": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "user",
+            "system"
+          ]
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "claim",
+        "requested_by"
+      ]
+    },
+    "RememberResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "remember"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "claim_id": {
+          "type": "string"
+        },
+        "review_status": {
+          "type": "string",
+          "enum": [
+            "unreviewed",
+            "approved",
+            "rejected"
+          ]
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "claim_id",
+        "review_status"
+      ]
+    },
+    "Error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "VERSION_MISMATCH",
+            "SCHEMA_ERROR",
+            "UNAVAILABLE",
+            "TIMEOUT",
+            "BUDGET_EXCEEDED",
+            "FORBIDDEN",
+            "NOT_FOUND"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "error": {
+          "$ref": "#/$defs/Error"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "request_id",
+        "error"
+      ]
+    }
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "id": "claim_core_zh_reasoning",
+  "version": 2,
+  "fact_key": "convention.reasoning.language",
+  "kind": "constraint",
+  "memory_class": "core",
+  "strength": "hard",
+  "title": "reasoning 用简体中文",
+  "gist": "所有 reasoning 固定使用简体中文",
+  "applies_when": {
+    "always": true
+  },
+  "must": "reasoning 用简体中文",
+  "scope": {
+    "org": "personal",
+    "user": "root",
+    "project": "mod-framework"
+  },
+  "owner": {
+    "kind": "user",
+    "id": "root"
+  },
+  "visibility": "private",
+  "status": "active",
+  "review_status": "approved",
+  "authority": "user",
+  "confidence": 1,
+  "importance": 1,
+  "evidence_count": 1,
+  "evidence": [
+    {
+      "event_id": "session_example:0:0:user-correction",
+      "type": "user_correction",
+      "session": "session_example",
+      "turn": 0,
+      "seq": 0,
+      "observed_at": "2026-12-24T18:20:00Z"
+    }
+  ],
+  "observed_at": "2026-12-24T18:20:00Z",
+  "created_at": "2026-12-24T18:20:00Z",
+  "updated_at": "2026-12-25T09:00:00Z",
+  "verified_at": "2026-12-25T09:00:00Z",
+  "valid_from": "2026-12-24T18:20:00Z",
+  "valid_to": null,
+  "source": {
+    "session": "session_example",
+    "turn": 0,
+    "seq": 0
+  },
+  "tokens": 18,
+  "memory_limit_tokens": 64
+}

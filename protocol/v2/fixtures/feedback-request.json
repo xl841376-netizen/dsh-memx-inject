@@ -1,0 +1,16 @@
+{
+  "protocol": 2,
+  "op": "feedback",
+  "request_id": "fb_example",
+  "items": [
+    {
+      "claim_id": "claim_sm8150_ccu_non_periodic",
+      "session_id": "session_example",
+      "turn": 12,
+      "step": 3,
+      "outcome": "used",
+      "note": "模型按 instead 执行",
+      "at": "2026-12-25T09:00:00Z"
+    }
+  ]
+}

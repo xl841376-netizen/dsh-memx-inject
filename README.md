@@ -243,6 +243,13 @@ chmod +x /tmp/mini-cand.sh
 
 Recall 从 0.63 提到 0.91 的代价是 Precision 降到 0.58——这是「要全不要精」的取舍，可按需调 `minScore` 反向调节。
 
+## 协议与开发文档
+
+- [协议需求清单](./protocol/REQUIREMENTS.md)
+- [Protocol v2 wire spec](./protocol/v2/README.md)
+- [Protocol v2 JSON Schema](./protocol/v2/schema.json)
+- [协议审计来源](./protocol/AUDIT-SOURCES.md)
+
 ## License
 
 MIT，见 [LICENSE](./LICENSE)。

@@ -7,7 +7,7 @@
   "exports": {
     ".": "./src/index.js"
   },
-  "files": ["src", "cordis.patch.yml", "README.md", "LICENSE"],
+  "files": ["src", "protocol", "cordis.patch.yml", "README.md", "LICENSE"],
   "scripts": {
     "test": "node --test"
   },

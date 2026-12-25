@@ -1,0 +1,19 @@
+{
+  "protocol": 2,
+  "op": "forget",
+  "request_id": "forget_example",
+  "targets": {
+    "claim_ids": [
+      "claim_already_pushed"
+    ],
+    "scope": {
+      "org": "personal",
+      "user": "root",
+      "project": "mod-framework",
+      "platform": "SM8150",
+      "kernel": "7.3"
+    }
+  },
+  "mode": "soft",
+  "reason": "user_request"
+}

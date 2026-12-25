@@ -2,6 +2,8 @@
 
 状态：草案（2026-12-25；在首版基础上按审计结果补充）
 
+Wire protocol 见 [v2/README.md](v2/README.md)，JSON Schema 见 [v2/schema.json](v2/schema.json)。
+
 ## 1. 职责边界
 
 插件必须只承担 DSH 侧能力：

@@ -1,0 +1,19 @@
+{
+  "protocol": 2,
+  "op": "health",
+  "request_id": "health_example",
+  "server_time": "2026-12-25T09:00:00Z",
+  "service_version": "0.1.0",
+  "capabilities": [
+    "guards",
+    "token-counts",
+    "as-of",
+    "memory-tools"
+  ],
+  "tokenizer": "deepseek-v3",
+  "limits": {
+    "max_request_bytes": 65536,
+    "max_response_bytes": 131072,
+    "max_claims": 100
+  }
+}

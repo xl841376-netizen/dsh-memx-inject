@@ -1,0 +1,22 @@
+{
+  "protocol": 2,
+  "op": "guard",
+  "request_id": "guard_example",
+  "tool": {
+    "call_id": "call_example",
+    "name": "bash",
+    "arguments": "{\"command\":\"...\"}",
+    "session_id": "session_example",
+    "turn": 12,
+    "step": 3
+  },
+  "context": {
+    "scope": {
+      "org": "personal",
+      "user": "root",
+      "project": "mod-framework",
+      "platform": "SM8150",
+      "kernel": "7.3"
+    }
+  }
+}

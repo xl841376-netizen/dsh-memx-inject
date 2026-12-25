@@ -1,0 +1,13 @@
+{
+  "protocol": 2,
+  "op": "retrieve",
+  "request_id": "req_example",
+  "error": {
+    "code": "SCHEMA_ERROR",
+    "message": "context.step is required",
+    "retryable": false,
+    "details": {
+      "field": "context.step"
+    }
+  }
+}

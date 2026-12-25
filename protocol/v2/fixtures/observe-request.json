@@ -1,0 +1,23 @@
+{
+  "protocol": 2,
+  "op": "observe",
+  "request_id": "obs_example",
+  "events": [
+    {
+      "event_id": "session_example:12:240:tool-result",
+      "type": "tool_failure",
+      "session_id": "session_example",
+      "turn": 12,
+      "seq": 240,
+      "observed_at": "2026-12-24T18:20:00Z",
+      "payload": {
+        "tool": "bash",
+        "call_id": "call_example",
+        "arguments_excerpt": "...",
+        "error": "exit 124",
+        "result_excerpt": "...",
+        "signature": "sha256:deadbeef"
+      }
+    }
+  ]
+}

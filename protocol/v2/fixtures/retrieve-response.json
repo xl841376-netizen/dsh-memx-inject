@@ -1,0 +1,220 @@
+{
+  "protocol": 2,
+  "op": "retrieve",
+  "request_id": "req_example",
+  "server_time": "2026-12-25T09:00:00Z",
+  "service_version": "0.1.0",
+  "capabilities": [
+    "guards",
+    "token-counts",
+    "as-of",
+    "memory-tools"
+  ],
+  "tokenizer": "deepseek-v3",
+  "claims": [
+    {
+      "id": "claim_sm8150_ccu_non_periodic",
+      "version": 3,
+      "fact_key": "platform.sm8150.ccu.non_periodic",
+      "kind": "negative_result",
+      "memory_class": "retrieval",
+      "strength": "hard",
+      "title": "非周期 CCU fault 不直接清状态",
+      "gist": "先确认 fault 类型；非周期类保持现状",
+      "applies_when": {
+        "platform": "SM8150",
+        "subsystem": "CCU",
+        "fault_type": "non-periodic"
+      },
+      "symptom": "CCU fault 重触发 / device hang",
+      "failure_match": {
+        "tool": "bash",
+        "exit_code": 124,
+        "arguments_contains": "..."
+      },
+      "must_not": "直接写 /sys/.../state",
+      "instead": "先运行 <exact command> 确认 fault 类型",
+      "because": "未区分周期性与非周期性 fault",
+      "verify": {
+        "command": "<exact command>",
+        "expect": "fault_type=non-periodic"
+      },
+      "scope": {
+        "org": "personal",
+        "user": "root",
+        "project": "mod-framework",
+        "platform": "SM8150",
+        "kernel": "7.3"
+      },
+      "owner": {
+        "kind": "system",
+        "id": "memory"
+      },
+      "visibility": "private",
+      "status": "active",
+      "review_status": "approved",
+      "authority": "verified",
+      "confidence": 0.94,
+      "importance": 0.9,
+      "evidence_count": 3,
+      "evidence": [
+        {
+          "event_id": "session_example:12:240:tool-result",
+          "type": "tool_failure",
+          "session": "session_example",
+          "turn": 12,
+          "seq": 240,
+          "observed_at": "2026-12-24T18:20:00Z",
+          "signature": "sha256:deadbeef"
+        }
+      ],
+      "observed_at": "2026-12-24T18:20:00Z",
+      "created_at": "2026-12-24T18:20:00Z",
+      "updated_at": "2026-12-25T09:00:00Z",
+      "verified_at": "2026-12-25T09:00:00Z",
+      "valid_from": "2026-12-24T18:20:00Z",
+      "valid_to": null,
+      "source": {
+        "doc_id": "doc_09-crux-gpu-patches",
+        "path": "/root/work/notes/09-crux-gpu-patches.md",
+        "lines": [
+          135,
+          190
+        ],
+        "hash": "sha256:0123456789abcdef",
+        "heading": "CCU non-periodic fault",
+        "session": "session_example",
+        "turn": 12,
+        "seq": 240
+      },
+      "relations": [
+        {
+          "type": "derived_from",
+          "target": "claim_ccu_notes"
+        }
+      ],
+      "tokens": 62
+    },
+    {
+      "id": "claim_core_zh_reasoning",
+      "version": 2,
+      "fact_key": "convention.reasoning.language",
+      "kind": "constraint",
+      "memory_class": "core",
+      "strength": "hard",
+      "title": "reasoning 用简体中文",
+      "gist": "所有 reasoning 固定使用简体中文",
+      "applies_when": {
+        "always": true
+      },
+      "must": "reasoning 用简体中文",
+      "scope": {
+        "org": "personal",
+        "user": "root",
+        "project": "mod-framework"
+      },
+      "owner": {
+        "kind": "user",
+        "id": "root"
+      },
+      "visibility": "private",
+      "status": "active",
+      "review_status": "approved",
+      "authority": "user",
+      "confidence": 1,
+      "importance": 1,
+      "evidence_count": 1,
+      "evidence": [
+        {
+          "event_id": "session_example:0:0:user-correction",
+          "type": "user_correction",
+          "session": "session_example",
+          "turn": 0,
+          "seq": 0,
+          "observed_at": "2026-12-24T18:20:00Z"
+        }
+      ],
+      "observed_at": "2026-12-24T18:20:00Z",
+      "created_at": "2026-12-24T18:20:00Z",
+      "updated_at": "2026-12-25T09:00:00Z",
+      "verified_at": "2026-12-25T09:00:00Z",
+      "valid_from": "2026-12-24T18:20:00Z",
+      "valid_to": null,
+      "source": {
+        "session": "session_example",
+        "turn": 0,
+        "seq": 0
+      },
+      "tokens": 18,
+      "memory_limit_tokens": 64
+    },
+    {
+      "id": "claim_example_fact",
+      "version": 1,
+      "fact_key": "example.fact",
+      "kind": "fact",
+      "memory_class": "retrieval",
+      "strength": "soft",
+      "title": "示例事实",
+      "gist": "这是一条示例事实",
+      "applies_when": {
+        "platform": "SM8150"
+      },
+      "scope": {
+        "org": "personal",
+        "user": "root",
+        "project": "mod-framework",
+        "platform": "SM8150",
+        "kernel": "7.3"
+      },
+      "visibility": "private",
+      "status": "active",
+      "confidence": 0.8,
+      "evidence_count": 1,
+      "evidence": [
+        {
+          "event_id": "doc_example:1:2",
+          "type": "verification",
+          "observed_at": "2026-12-24T18:20:00Z"
+        }
+      ],
+      "observed_at": "2026-12-24T18:20:00Z",
+      "verified_at": "2026-12-24T18:20:00Z",
+      "valid_from": "2026-12-24T18:20:00Z",
+      "valid_to": null,
+      "source": {
+        "doc_id": "doc_example",
+        "path": "/root/work/notes/example.md",
+        "lines": [
+          1,
+          2
+        ],
+        "hash": "sha256:feedface"
+      },
+      "tokens": 24
+    }
+  ],
+  "guards": [
+    {
+      "claim_id": "claim_sm8150_ccu_non_periodic",
+      "match": {
+        "tool": "bash",
+        "arguments_contains": "rm -rf /"
+      },
+      "decision": "deny",
+      "reason": "已知失败路径",
+      "instead": "先运行 <exact command> 确认目标",
+      "verify": {
+        "command": "<exact command>",
+        "expect": "<exact output>"
+      },
+      "expires_at": "2026-12-26T00:00:00Z"
+    }
+  ],
+  "meta": {
+    "elapsed_ms": 12,
+    "query_tokens": 120,
+    "budget_used": 104,
+    "truncated": false
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "protocol": 2,
+  "op": "retrieve",
+  "request_id": "req_example",
+  "context": {
+    "session_id": "session_example",
+    "turn": 12,
+    "step": 3,
+    "cwd": "/root/work/mod-framework",
+    "scope": {
+      "org": "personal",
+      "user": "root",
+      "project": "mod-framework",
+      "platform": "SM8150",
+      "kernel": "7.3"
+    },
+    "origin": "main",
+    "parent_session_id": null,
+    "as_of": "2026-12-25T09:00:00Z",
+    "recent": {
+      "users": [
+        {
+          "text": "要 立即重启，然后并测试。",
+          "time": "2026-12-25T08:59:00Z"
+        }
+      ],
+      "assistant": {
+        "text": "上一轮结论……",
+        "time": "2026-12-25T08:59:30Z"
+      },
+      "tools": [
+        {
+          "call_id": "call_example",
+          "name": "bash",
+          "arguments_excerpt": "{\"command\":\"...\"}",
+          "is_error": true,
+          "error": "exit 124: timed out",
+          "result_excerpt": "……",
+          "time": "2026-12-25T08:59:40Z"
+        }
+      ],
+      "paths": [
+        "/root/work/mod-framework/..."
+      ],
+      "symbols": [
+        "some_function"
+      ],
+      "errors": [
+        "exit 124: timed out"
+      ]
+    }
+  },
+  "k": 12,
+  "budget": {
+    "tokens": 900,
+    "max_per_claim": 120
+  },
+  "render": {
+    "format": "jsonl-v1",
+    "version": 1
+  },
+  "tokenizer": "deepseek-v3",
+  "exclude": {
+    "claim_ids": [
+      "claim_already_pushed"
+    ],
+    "fact_keys": [
+      "platform.sm8150.ccu.non_periodic"
+    ]
+  },
+  "capabilities": [
+    "guards",
+    "token-counts",
+    "as-of",
+    "memory-tools"
+  ]
+}
