@@ -142,7 +142,7 @@ cli <query-text> <k>   # stdout 输出一行 JSON
 cli <query-text> <k>
 ```
 
-- `query-text`：会话历史加本轮新消息里最近 **1–2 条真人消息**，再加最近一条 assistant 回复的前 400 字与路径/长标识符锚点，合计 ≤1400 字；不是整段会话。assistant 内容从 `Session.readEvents()` 读取（`payload.messages` 只有本轮认领的新消息）。
+- `query-text`：会话历史加本轮新消息里最近 **1–2 条真人消息**的尾部（≤600 字），再加最近一条**有文本**的 assistant 回复的尾部 400 字，最后加最多 12 个路径/长标识符锚点（≤300 字），合计 ≤1400 字；不是整段会话。assistant 内容从 `Session.readEvents()` 读取（`payload.messages` 只有本轮认领的新消息）。
 - `k`：插件请求的**上限**（= `topK + 2`），后端可以返回更少；返回 0 条是完全合法且常见的。
 - 后端**不需要**做“推几条”的决策——那是插件的 `minScore` / `strongScore` / `minMargin` 和候选服务的分数形态共同决定的。后端只要给出**分数**，越能反映真实相关性越好。
 
@@ -164,6 +164,19 @@ cli <query-text> <k>
 | `passEnv` | 内置 allowlist | 传给后端的变量名列表（默认给 PATH/HOME/LANG 等 + `MEMX_*`） |
 | `historyEvents` | `400` | 从 Session 读取的最近事件数 |
 | `maxSeenPerSession` | `2000` | 每个会话的去重条目上限 |
+| `debug` | `false` | 输出候选后端失败与 query/候选数量诊断到 stderr；也支持 `MEMX_DEBUG=1` |
+
+### 去重状态的恢复
+
+同一会话已推过的命中 id 会写进注入消息的 `source.ids`。之后每次 pre-step：
+
+- 先从 Session 最近历史里仍可见的 `memory-candidates` 消息恢复已推 id，因此 DSH 重启/插件重载后不会把同一批候选再推一次；
+- Session surface 被 compaction/rewind 重写后（`surface.replaceGeneration` 变化），只保留仍然可见的已推 id，被替换掉的记忆之后可以重新推送；
+- `pinned` 条目不在去重范围内，仍按设计每轮重复。
+
+### 调试
+
+`debug: true`（或环境变量 `MEMX_DEBUG=1`）会把候选后端的 spawn 失败、超时、非零退出、非法 JSON、stdout 超限、stderr 尾部，以及 query 长度和候选数量写到 stderr；默认保持静默 fail-open。
 
 ### 最小可运行后端
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-memx-inject",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DeepSeek Harness plugin: inject local memory candidates into context each turn, cache-safe and block-level located",
   "type": "module",
   "main": "src/index.js",

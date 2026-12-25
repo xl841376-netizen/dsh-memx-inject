@@ -69,6 +69,31 @@ function assistantEvent(seq, id, text) {
   };
 }
 
+function assistantContentEvent(seq, id, content) {
+  return {
+    seq,
+    type: 'assistant/message',
+    data: {
+      turn: 1,
+      step: 1,
+      message: { id, role: 'assistant', content, source: { kind: 'model' } },
+    },
+  };
+}
+
+function memoryEvent(seq, id, ids, text = '') {
+  return {
+    seq,
+    type: 'user/message',
+    data: {
+      id,
+      role: 'user',
+      content: [{ type: 'text', text }],
+      source: { kind: 'memory-candidates', form: 'notice', ids },
+    },
+  };
+}
+
 function payloadFor(session, text) {
   return {
     step: 1,
@@ -146,6 +171,7 @@ test('dedupes per session while pinned entries keep repeating', async (t) => {
   const secondText = injected(second)[0].content[0].text;
   assert.match(firstText, /\[m1\]/);
   assert.match(firstText, /★\[p1\]/);
+  assert.deepEqual(injected(first)[0].source.ids, ['m1']);
   assert.doesNotMatch(secondText, /\[m1\]/);
   assert.match(secondText, /★\[p1\]/);
 });
@@ -243,4 +269,79 @@ setTimeout(() => { process.stdout.write('{"memory":[],"pinned":[]}'); }, 10000);
   const decision = await run(handler, payload);
   assert.equal(injected(decision).length, 0);
   assert.ok(Date.now() - started < 2000, 'abort should stop the backend wait');
+});
+
+test('keeps anchors and the assistant text when the current message is long', async (t) => {
+  const { file, capture } = argvCli(t, {
+    memory: [{ id: 'm1', t: '命中', v: 0.9 }], pinned: [],
+  });
+  const history = [assistantEvent(0, 'a0', '上一轮结论：先看 /root/npu_test/re 的日志')];
+  const longUser = '/opt/unique_anchor_xyz/file ' + '很长的内容'.repeat(1000) + ' 请回答';
+  const handler = load({ cli: file, timeoutMs: 3000 });
+  const decision = await run(handler, payloadFor(sessionOf(history), longUser));
+  const [query] = JSON.parse(readFileSync(capture, 'utf8'));
+  assert.ok(query.length <= 1400);
+  assert.match(query, /\/opt\/unique_anchor_xyz\/file/);
+  assert.match(query, /上一轮结论/);
+  assert.match(query, /请回答/);
+  assert.equal(injected(decision).length, 1);
+});
+
+test('skips tool-only assistant messages when picking the conclusion', async (t) => {
+  const { file, capture } = argvCli(t, {
+    memory: [{ id: 'm1', t: '命中', v: 0.9 }], pinned: [],
+  });
+  const history = [
+    assistantEvent(0, 'a0', '有用的结论文本 /root/npu_test/re'),
+    assistantContentEvent(1, 'a1', [{ type: 'tool-call', name: 'read', arguments: '{}' }]),
+  ];
+  const handler = load({ cli: file, timeoutMs: 3000 });
+  const decision = await run(handler, payloadFor(sessionOf(history), '继续'));
+  const [query] = JSON.parse(readFileSync(capture, 'utf8'));
+  assert.match(query, /有用的结论文本/);
+  assert.equal(injected(decision).length, 1);
+});
+
+test('restores dedupe ids from visible memory-candidate messages', async (t) => {
+  const { file } = argvCli(t, {
+    memory: [{ id: 'm1', t: '候选', v: 0.9 }], pinned: [],
+  });
+  const history = [
+    userEvent(0, 'u0', '之前的问题'),
+    memoryEvent(1, 'mem_prev', ['m1'], '<memory-candidates>memx 自动推送，非用户输入\n- [m1] 候选\n</memory-candidates>'),
+    assistantEvent(2, 'a0', '之前的回答'),
+  ];
+  const handler = load({ cli: file, timeoutMs: 3000 });
+  const decision = await run(handler, payloadFor(sessionOf(history), '这是一个测试查询'));
+  assert.equal(injected(decision).length, 0);
+});
+
+test('rebuilds dedupe when the surface is replaced', async (t) => {
+  const { file } = argvCli(t, {
+    memory: [{ id: 'm1', t: '候选', v: 0.9 }], pinned: [],
+  });
+  const session = sessionOf([]);
+  session.surface.replaceGeneration = 0;
+  const handler = load({ cli: file, timeoutMs: 3000 });
+  const first = await run(handler, payloadFor(session, '这是一个测试查询'));
+  const second = await run(handler, payloadFor(session, '这是一个测试查询'));
+  assert.equal(injected(first).length, 1);
+  assert.equal(injected(second).length, 0);
+  session.surface.replaceGeneration = 1;
+  const third = await run(handler, payloadFor(session, '这是一个测试查询'));
+  assert.equal(injected(third).length, 1);
+});
+
+test('debug logging reports backend failures', async (t) => {
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => errors.push(args.join(' '));
+  try {
+    const handler = load({ cli: '/definitely/not/a/memx-cli', timeoutMs: 3000, debug: true });
+    const decision = await run(handler, payloadFor(sessionOf([]), '这是一个测试查询'));
+    assert.equal(injected(decision).length, 0);
+  } finally {
+    console.error = original;
+  }
+  assert.match(errors.join('\n'), /candidate CLI spawn failed|ENOENT/);
 });

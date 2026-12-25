@@ -30,6 +30,12 @@ const MAX_SNIPPET_CHARS = 320;
 const MAX_EVIDENCE_CHARS = 32;
 const MAX_ID_CHARS = 128;
 const MAX_TRACKED_SESSIONS = 200;
+const MAX_QUERY_CHARS = 1400;
+const MAX_BASE_CHARS = 600;
+const MAX_ASSIST_CHARS = 400;
+const MAX_ANCHOR_CHARS = 300;
+const MAX_STDERR_CHARS = 2000;
+const MAX_LOG_STDERR_CHARS = 500;
 
 function sanitizeInline(value, maxChars) {
   return String(value ?? '')
@@ -85,7 +91,7 @@ function recentSurface(session, from) {
  * pre-step 的 payload.messages 只有本轮认领的新消息，不含会话历史。
  * 这里从 Session 读取最近事件，补出上一轮的 assistant 结论与真人消息。
  */
-async function readRecentHistory(agent, maxEvents) {
+async function readRecentHistory(agent, maxEvents, log) {
   const session = agent?.session;
   if (!session || typeof session.readEvents !== 'function') return [];
   try {
@@ -102,19 +108,26 @@ async function readRecentHistory(agent, maxEvents) {
       else if (event.type === 'assistant/message' && event.data?.message) messages.push(event.data.message);
     }
     return messages;
-  } catch {
+  } catch (e) {
+    log?.('read history failed:', e?.message ?? String(e));
     return [];
   }
 }
 
 function runCandidates(text, k, options) {
-  const { cli, timeoutMs, signal, queryTransport, env, maxOutputBytes } = options;
+  const { cli, timeoutMs, signal, queryTransport, env, maxOutputBytes, log } = options;
   return new Promise((resolve) => {
     let settled = false;
     let timer;
     let child;
     const chunks = [];
     let bytes = 0;
+    let stderr = '';
+    const wantStderr = typeof log === 'function';
+    const failure = (reason) => {
+      const detail = stderr.trim().slice(0, MAX_LOG_STDERR_CHARS);
+      log?.(reason + (detail ? ` stderr=${JSON.stringify(detail)}` : ''));
+    };
     const finish = (value) => {
       if (settled) return;
       settled = true;
@@ -123,45 +136,66 @@ function runCandidates(text, k, options) {
       try { child?.kill('SIGKILL'); } catch {}
       resolve(value);
     };
-    const onAbort = () => finish(null);
+    const onAbort = () => {
+      failure('candidate CLI aborted');
+      finish(null);
+    };
     if (signal?.aborted) { resolve(null); return; }
     try {
       const viaStdin = queryTransport === 'stdin';
       // argv 模式是老协议；stdin 模式把 query 从命令行挪走，k 仍走 argv。
       child = spawn(cli, viaStdin ? [String(k)] : [text, String(k)], {
-        stdio: [viaStdin ? 'pipe' : 'ignore', 'pipe', 'ignore'],
+        stdio: [viaStdin ? 'pipe' : 'ignore', 'pipe', wantStderr ? 'pipe' : 'ignore'],
         env,
         windowsHide: true,
       });
-    } catch {
+    } catch (e) {
+      failure('candidate CLI spawn failed: ' + (e?.message ?? String(e)));
       resolve(null);
       return;
     }
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    if (wantStderr) {
+      child.stderr.on('data', (d) => {
+        if (stderr.length < MAX_STDERR_CHARS) stderr += d.toString();
+      });
+    }
     if (queryTransport === 'stdin') {
       child.stdin.on('error', () => {});
       child.stdin.end(text);
     }
-    timer = setTimeout(() => finish(null), timeoutMs);
+    timer = setTimeout(() => {
+      failure(`candidate CLI timed out after ${timeoutMs}ms`);
+      finish(null);
+    }, timeoutMs);
     child.stdout.on('data', (d) => {
+      if (settled) return;
       bytes += d.length;
       if (maxOutputBytes > 0 && bytes > maxOutputBytes) {
+        failure(`candidate CLI stdout exceeded ${maxOutputBytes} bytes`);
         finish(null);
         return;
       }
       chunks.push(d);
     });
-    child.on('error', () => finish(null));
-    child.on('close', (code) => {
+    child.on('error', (e) => {
+      if (settled) return;
+      failure('candidate CLI spawn failed: ' + (e?.message ?? String(e)));
+      finish(null);
+    });
+    child.on('close', (code, closeSignal) => {
+      if (settled) return;
       // 非零退出视为失败；不能把半截/失败输出当成候选。
       if (code !== 0) {
+        failure(`candidate CLI failed (${code !== null ? `code ${code}` : `signal ${closeSignal ?? 'unknown'}`})`);
         finish(null);
         return;
       }
       try {
         // 先拼 Buffer 再整体解码，避免多字节 UTF-8 被 chunk 边界切断。
         finish(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-      } catch {
+      } catch (e) {
+        failure('candidate CLI returned invalid JSON: ' + (e?.message ?? String(e)));
         finish(null);
       }
     });
@@ -184,14 +218,18 @@ export function apply(ctx, config = {}) {
   const maxOutputBytes = config.maxOutputBytes ?? 512 * 1024;
   const historyEvents = config.historyEvents ?? 400;
   const maxSeenPerSession = config.maxSeenPerSession ?? 2000;
+  const debug = config.debug === true || Boolean(process.env.MEMX_DEBUG);
+  const log = debug ? (...args) => console.error('[memx-inject]', ...args) : undefined;
   const env = childEnv(config);
 
   // 每个会话推过哪些条目：推过的不再重复，避免“我知道的事还来提醒我”。
   // Map 按 LRU 限制会话数，Set 限制条目数，防止长驻进程里无限增长。
+  // 状态里同时记录上次看到的 surface replaceGeneration：compaction 重写 surface
+  // 后只保留仍然可见的已推 id，被替换掉的记忆之后可以再次推送。
   const pushed = new Map();
-  const commitSeen = (sid, seen) => {
+  const commitState = (sid, state) => {
     if (pushed.has(sid)) pushed.delete(sid);
-    pushed.set(sid, seen);
+    pushed.set(sid, state);
     while (pushed.size > MAX_TRACKED_SESSIONS) {
       const oldest = pushed.keys().next().value;
       if (oldest === sid) break;
@@ -218,29 +256,59 @@ export function apply(ctx, config = {}) {
         // 旧实现只读 payload.messages（本轮新消息），既看不到历史也永远看不到
         // assistant；历史必须从 Session 事件里读。
         const claimed = payload.messages || [];
-        const history = await readRecentHistory(payload.agent, historyEvents);
+        const history = await readRecentHistory(payload.agent, historyEvents, log);
         const knownIds = new Set(history.map(idOf).filter(Boolean));
         const msgs = [...history, ...claimed.filter((m) => !knownIds.has(idOf(m)))];
         const human = msgs.filter((m) => m.role === 'user' && (!m.source || m.source.kind === 'user'));
         const textOf = (m) => (typeof m.content === 'string' ? m.content
           : (m.content || []).map((c) => c.text || '').join(''));
-        const textBase = (human.length ? human.slice(-2) : msgs.slice(-2))
+        const textBaseFull = (human.length ? human.slice(-2) : msgs.slice(-2))
           .map(textOf).join('\n').trim();
         // 用户常只回「要」「继续」，单靠人类消息 query 几乎没有信息量。
-        // 补两样：最近一条 assistant 回复的结论段（前 400 字）+ 路径/长标识符
-        // 锚点（setup_input_layout、/root/npu_test/re 这类），让这种轮次也能命中。
-        const lastAssist = msgs.filter((m) => m.role === 'assistant')
-          .slice(-1).map(textOf).join('').trim();
+        // 补两样：最近一条有文本的 assistant 回复的结论段（尾部 400 字）+ 路径/
+        // 长标识符锚点（setup_input_layout、/root/npu_test/re 这类），让这种轮次
+        // 也能命中。最后一条 assistant 可能是纯 tool-call（无文本），要跳过。
+        const lastAssistFull = msgs.filter((m) => m.role === 'assistant')
+          .map(textOf).map((text) => text.trim()).filter(Boolean).slice(-1)[0] || '';
         const anchorRe = /(?:\/(?:root|opt|var|etc|usr|home)\/[\w./-]+|[A-Za-z_]\w{8,})/g;
-        const anchors = [...new Set(((textBase + ' ' + lastAssist).match(anchorRe)) || [])]
-          .slice(0, 12);
-        const text = [textBase, lastAssist.slice(0, 400), anchors.join(' ')]
-          .filter(Boolean).join('\n').slice(0, 1400);
+        const anchors = [...new Set(((textBaseFull + ' ' + lastAssistFull).match(anchorRe)) || [])]
+          .slice(0, 12).join(' ').slice(0, MAX_ANCHOR_CHARS);
+        // 各段分别限长，锚点不再排在最后被统一的截断丢掉。
+        const text = [
+          textBaseFull.slice(-MAX_BASE_CHARS),
+          lastAssistFull.slice(-MAX_ASSIST_CHARS),
+          anchors,
+        ].filter(Boolean).join('\n').slice(0, MAX_QUERY_CHARS);
         if (text.length < 4) return base;
-        const sid = idOf({ id: payload.agent?.session?.id }) || 'default';
-        const seen = pushed.get(sid) || new Set();
+        const session = payload.agent?.session;
+        const generation = typeof session?.surface?.replaceGeneration === 'number'
+          ? session.surface.replaceGeneration : undefined;
+        const sid = idOf({ id: session?.id }) || 'default';
+        // 从历史里仍可见的 memory-candidates 消息恢复已推 id（source.ids），
+        // 这样 DSH 重启/插件重载后不会把同一批候选再推一次。
+        const visibleIds = new Set();
+        for (const m of msgs) {
+          if (m?.source?.kind !== 'memory-candidates' || !Array.isArray(m.source.ids)) continue;
+          for (const raw of m.source.ids) {
+            const id = typeof raw === 'string' || typeof raw === 'number' ? String(raw) : '';
+            if (id) visibleIds.add(id);
+          }
+        }
+        const state = pushed.get(sid);
+        let seen;
+        if (!state) {
+          seen = new Set(visibleIds);
+        } else if (state.generation !== generation) {
+          // surface 被重写（compaction/rewind）：只保留仍然可见的已推 id，
+          // 被替换掉的记忆之后可以重新推送。
+          log?.(`surface replaced for ${sid}; rebuilding dedupe set`);
+          seen = new Set(visibleIds);
+        } else {
+          seen = state.seen;
+          for (const id of visibleIds) remember(seen, id);
+        }
         const res = await runCandidates(text, topK + 2, {
-          cli, timeoutMs, signal: payload.signal, queryTransport, env, maxOutputBytes,
+          cli, timeoutMs, signal: payload.signal, queryTransport, env, maxOutputBytes, log,
         });
         if (payload.signal?.aborted) return base;
         const mem = Array.isArray(res?.memory) ? res.memory : [];
@@ -265,6 +333,7 @@ export function apply(ctx, config = {}) {
         // 只有 1 条命中时没有“名次”可比，要求它本身够强，否则就是弱噪声
         const ok = fresh.length === 1 ? confident : (margin >= minMargin || confident);
         const hits = (fresh.length && ok) ? fresh.slice(0, topK) : [];
+        log?.('query', text.length, 'chars; memory', mem.length, 'pinned', pins.length, 'hits', hits.length);
         if (!hits.length && !pins.length) return base;
         // 状态标记只用 1 个 ASCII 字符（! 已证伪 / ? 存疑），图例只在真出现时加一次
         const marks = { refuted: '!', uncertain: '?', set: '!' };
@@ -296,18 +365,22 @@ export function apply(ctx, config = {}) {
         const close = '</memory-candidates>';
         let body = open;
         const includedHits = [];
+        const includedIds = [];
         let includedCount = 0;
         for (const entry of [...pinLines, ...hitLines]) {
           if ((body.length + entry.line.length + close.length) > maxChars) break;
           body += entry.line + '\n';
           includedCount += 1;
-          if (entry.hit) includedHits.push(entry);
+          if (entry.hit) {
+            includedHits.push(entry);
+            includedIds.push(entry.id);
+          }
         }
         // 一条都放不下时宁可不注入，也不发一个只有空壳的块。
         if (includedCount === 0) return base;
         body += close;
         for (const entry of includedHits) remember(seen, entry.id);
-        commitSeen(sid, seen);
+        commitState(sid, { seen, generation });
         // 注意：source.kind 绝不能是 'user'。客户端把 source.kind !== 'user' 的
         // 注入消息归成 context 节点（当前 DSH 0.3.0-rc.3 会以可折叠的 context
         // 行显示；更早版本可能隐藏它），不要把它当成真正的人类输入。
@@ -319,6 +392,8 @@ export function apply(ctx, config = {}) {
             kind: 'memory-candidates',
             form: 'notice',
             summary: `memx: ${includedHits.length} 条候选${includedCount > includedHits.length ? ` + ${includedCount - includedHits.length} pinned` : ''}`,
+            // 供下次 pre-step 从历史恢复去重状态；只记命中过（非 pinned）的 id。
+            ids: includedIds,
           },
         };
         // 注入位置决定缓存命中率（2026-11-09 大修）：
@@ -335,7 +410,7 @@ export function apply(ctx, config = {}) {
         }
         return { ...base, messages: [...arr.slice(0, at), msg, ...arr.slice(at)] };
       } catch (e) {
-        if (process.env.MEMX_DEBUG) console.error('[memx-inject] err:', e && e.message);
+        log?.('hook error:', e?.message ?? String(e));
         return base;
       }
     });
