@@ -1,0 +1,7 @@
+# DSH bundle layer for dsh-memx-inject.
+# Installed/enabled as a bundle, this inserts the plugin row with defaults;
+# per-profile config belongs in the profile's own cordis.patch.yml.
+- insert:
+    - id: memx-inject
+      name: dsh-memx-inject
+      config: {}

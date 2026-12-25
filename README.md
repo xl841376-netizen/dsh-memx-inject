@@ -4,13 +4,13 @@ DeepSeek Harness（DSH）插件：每轮自动把**本地记忆候选**推进模
 
 > **免责声明（先说清楚）**：本插件按 MIT「AS IS」发布，**不保证可用性、正确性、兼容性或安全性**，不保证适用于任何特定场景，也不保证后续维护。它会读取你本机路径、会 spawn 子进程、会把候选文本注入模型上下文——**上线前请自行审计**。作者不对任何直接或间接损失负责。
 >
-> **已知行为：注入内容在 Web UI 中不可见。** 插件把消息标为 `role: "user"` + `source.kind`（非 `user`），DSH Web 客户端会把这类 user-role 注入统一归类为 `context` 节点，而 `isVisibleChatNode` 只放行含 `tool-addition` / `tool-removal` 的 context 节点。结果是：候选确实进入了模型请求和会话记录，但聊天区**一行都不会显示**（`skill-catalog`、`runtime-context` 等注入同理）。
+> **注入内容的显示方式**：插件把消息标为 `role: "user"` + `source.kind: "memory-candidates"`（非 `user`）。DSH 0.3.0-rc.3 会把这类消息归为 `context` 节点，并在 Web 聊天区以可折叠的 context 行显示（来源标签是 `memory-candidates`）。更早的 DSH 客户端可能隐藏这类节点；TUI/桌面端渲染行为未验证。插件不再假设它不可见。
 >
-> 这是客户端侧的分类规则，**不是本插件能控制的**，也无法通过插件配置关闭或开启。如果你需要可见性、审计或调试入口，得自己在客户端侧加渲染（例如替换 `conversation.chat.node` 的 `context` 渲染器，或在 `conversation.chat.turnTail` 追加一行回执）；那属于使用方的二次开发，不在本插件的承诺范围内。其他客户端（TUI、桌面端）的渲染行为**未经验证**。
+> 插件按 DSH 0.3.0-rc.3 的 `agent/pre-step` 与 `Session.readEvents()` 接口编写，`package.json` 声明 `engines.dsh: ">=0.3.0-rc.3"`。查询所需的 assistant 结论/真人消息从 Session 事件历史读取（`payload.messages` 只含本轮认领的新消息）。
 
 ## 它解决什么
 
-大多数记忆插件的问题是「推得太多"或"推得太糙」：
+大多数记忆插件的问题是「推得太多」或「推得太糙」：
 
 - 推得太多 → 每轮上下文膨胀，且因为注入位置在前，**把前缀缓存整个顶掉**；
 - 推得太糙 → 只给一个标题，模型还得去翻 1900 字的原文才知道该看哪段。
@@ -52,25 +52,26 @@ system → 历史 → [memory-candidates] → 用户本轮输入
 ```bash
 # 1. 挂进某个 DSH profile
 cd "$DSH_HOME/profiles/web"
-mkdir -p node_modules/@local
-ln -sfn /path/to/dsh-memx-inject node_modules/@local/memx-inject
+ln -sfn /path/to/dsh-memx-inject node_modules/dsh-memx-inject
 
 # 2. package.json 的 dependencies 加一行
-#    "@local/memx-inject": "link:/path/to/dsh-memx-inject"
+#    "dsh-memx-inject": "link:/path/to/dsh-memx-inject"
 
 # 3. cordis.patch.yml 插入
 - insert:
     - id: memx-inject
-      name: '@local/memx-inject'
+      name: dsh-memx-inject
       config:
         topK: 10
         minScore: 0.42
         strongScore: 0.45
         minMargin: 0.005
         maxChars: 1600
-        timeoutMs: 20000
+        timeoutMs: 6000
         cli: /opt/dsh-mcp/cand_cli.py
 ```
+
+包内也提供 `cordis.patch.yml` 并声明了 `dsh.bundle.patch`，因此通过插件管理器安装/启用为 bundle 时，会以默认配置插入同一行。若通过 `dsh.profile.bundles` 启用，在 profile 自己的 `cordis.patch.yml` 里用 `- id: memx-inject` + `config:` 覆盖默认配置即可。
 
 ⚠️ **patch 的 config 优先级高于插件默认值**。改 `index.js` 里的默认数不生效，必须改 profile patch。
 
@@ -119,8 +120,9 @@ cli <query-text> <k>   # stdout 输出一行 JSON
 | 条件 | 说明 |
 |---|---|
 | 单次调用的 stdout 是**恰好一个** JSON 对象 | 插件对 stdout 做整体 `JSON.parse`，不接受 NDJSON、不接受前后缀文本 |
-| 完整退出在超时内 | 默认 `timeoutMs: 20000`；超时即 `kill` 并按“无结果”处理 |
+| 完整退出在超时内 | 默认 `timeoutMs: 6000`；超时即 `kill` 并按“无结果”处理 |
 | 正常退出码 | 非零退出视为失败，不会重试 |
+| stdout 不超过上限 | 默认 512 KiB（`maxOutputBytes`）；超限即 `kill` 并按“无结果”处理 |
 | `id` 唯一且稳定 | 插件用它做**同会话去重**（同一 `id` 一轮后被记住不再推）。id 不稳定 → 同一内容反复推 |
 | `v` 是数字 | `minScore` / `strongScore` / margin 判定都依赖它；缺 `v` 视为 0，会被过滤掉 |
 | 编码 UTF-8 | 中文标题、`snip` 里的行号都一样 |
@@ -140,9 +142,28 @@ cli <query-text> <k>   # stdout 输出一行 JSON
 cli <query-text> <k>
 ```
 
-- `query-text`：最近 **1–2 条真人消息**拼接（≤800 字），不是整段会话。
+- `query-text`：会话历史加本轮新消息里最近 **1–2 条真人消息**，再加最近一条 assistant 回复的前 400 字与路径/长标识符锚点，合计 ≤1400 字；不是整段会话。assistant 内容从 `Session.readEvents()` 读取（`payload.messages` 只有本轮认领的新消息）。
 - `k`：插件请求的**上限**（= `topK + 2`），后端可以返回更少；返回 0 条是完全合法且常见的。
 - 后端**不需要**做“推几条”的决策——那是插件的 `minScore` / `strongScore` / `minMargin` 和候选服务的分数形态共同决定的。后端只要给出**分数**，越能反映真实相关性越好。
+
+### 插件配置项
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `true` | 设为 `false` 关闭注入 |
+| `cli` | `MEMX_CAND_CLI` 或 `/opt/dsh-mcp/cand_cli.py` | 候选后端可执行文件 |
+| `topK` | `10` | 候选条数上限兜底 |
+| `minScore` | `0.42` | 至少达到该分数的候选才推送 |
+| `strongScore` | `0.45` | top1 达到该分数时可绕过名次 margin 限制 |
+| `minMargin` | `0.005` | top1 与 top2 的最小分差 |
+| `maxChars` | `1600` | 注入块正文上限 |
+| `timeoutMs` | `6000` | 后端调用超时；超时 kill 并 fail-open |
+| `queryTransport` | `argv` | `argv` 用 `cli <query> <k>`；`stdin` 改为 `cli <k>` + stdin 传 query，避免 query 出现在进程命令行 |
+| `maxOutputBytes` | `524288` | stdout 上限（字节）；0 关闭 |
+| `inheritEnv` | `false` | `true` 时继承 DSH 进程全部环境变量 |
+| `passEnv` | 内置 allowlist | 传给后端的变量名列表（默认给 PATH/HOME/LANG 等 + `MEMX_*`） |
+| `historyEvents` | `400` | 从 Session 读取的最近事件数 |
+| `maxSeenPerSession` | `2000` | 每个会话的去重条目上限 |
 
 ### 最小可运行后端
 
@@ -162,10 +183,12 @@ chmod +x /tmp/mini-cand.sh
 # cordis.patch.yml
 - insert:
     - id: memx-inject
-      name: '@local/memx-inject'
+      name: dsh-memx-inject
       config:
         cli: /tmp/mini-cand.sh
 ```
+
+若配置 `queryTransport: stdin`，后端应改为从 stdin 读取 query、从第一个命令行参数读取 `k`。
 
 ### 接入前先自检协议
 
@@ -178,7 +201,7 @@ chmod +x /tmp/mini-cand.sh
 
 打印 `ok memory=N pinned=M` 即协议通过。若报 `JSONDecodeError`，多半是后端往 **stdout** 打了日志（见上文禁止项）。
 
-Web UI 中注入内容不可见（见文首声明），所以不要用“页面上有没有出现”来判断接入成功——用上面的自检，或直接查会话记录里的 `memory-candidates`。
+注意：插件的调用发生在模型请求之前，只看“页面上有没有出现”不足以判断后端协议是否通过（尤其是客户端行为会随 DSH 版本变化）——用上面的自检，或直接查会话记录里的 `memory-candidates`。
 
 ### 扩展点
 
@@ -193,6 +216,8 @@ Web UI 中注入内容不可见（见文首声明），所以不要用“页面�
 
 - 注入内容会随对话进入模型请求，**不要**让候选服务返回密钥、令牌、个人信息。
 - 插件会 spawn 你配置的命令，只指向你信任的可执行文件。
+- 默认只把内置 allowlist 中的环境变量和 `MEMX_*` 传给子进程；`inheritEnv: true` 会传全部变量。
+- 默认协议下 query 作为命令行参数传给子进程，同用户进程可在 `/proc/<pid>/cmdline` 看到；需要避免时设 `queryTransport: stdin`。
 
 ## 实测数据（本机参考值，不构成承诺）
 

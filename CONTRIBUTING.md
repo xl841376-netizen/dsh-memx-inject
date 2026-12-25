@@ -10,4 +10,5 @@
 
 ```bash
 node --check src/index.js
+npm test
 ```
