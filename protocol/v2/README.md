@@ -2,7 +2,7 @@
 
 状态：草案（wire protocol）。需求与策略见 [../REQUIREMENTS.md](../REQUIREMENTS.md)，外部来源见 [../AUDIT-SOURCES.md](../AUDIT-SOURCES.md)。
 
-JSON Schema 位于 [./schema.json](./schema.json)。本文件描述线上报文、操作语义和兼容规则；字段策略以 REQUIREMENTS 为准。
+JSON Schema 位于 [./schema.json](./schema.json)。本文件描述线上报文、操作语义和兼容规则；字段策略以 REQUIREMENTS 为准。算法边界（确定性算法、embedding、离线 LLM）见 REQUIREMENTS 第 22 节；本协议不强制具体算法。
 
 ## 1. 约定
 

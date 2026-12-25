@@ -635,6 +635,54 @@ Wire protocol 见 [v2/README.md](v2/README.md)，JSON Schema 见 [v2/schema.json
 - `review` 对 hard/core 的审批；
 - 协议版本不匹配、非法 JSON、超时降级。
 
+## 22. 后端算法与模型边界
+
+### 22.1 原则
+
+- 真值、状态、版本、去重、冲突、预算、权限、guard 匹配必须由确定性算法 + SQL 约束完成；LLM 不得直接改变 `status`、`version`、`supersedes`、`evidence_count` 或 `active`。
+- 热路径 `retrieve` 不得调用通用 LLM。允许：SQL 过滤、FTS/BM25、预训练 embedding 相似度、可选的小型 reranker。LLM 只允许在离线/异步编译阶段。
+- 语义检索需要预训练 embedding 模型；不要求自训练神经网络、微调或强化学习。没有 embedding 时必须有 FTS/结构化检索的降级路径。
+- 写路径（`observe` → 编译）规则优先；LLM 辅助生成 `gist`/根因/`instead`/`verify` 时必须结构化输出、schema 校验、可审核；失败时退回规则/模板或保留原文。
+- 同一 `fact_key` 的冲突用确定性规则判定；跨 `fact_key` 的语义矛盾只能作为候选/`uncertain` 提交人工或 review，不能自动改 active。
+- guard 使用结构化匹配（`failure_match`、tool、`exit_code`、regex、参数片段），不在 `tools/pre-execute` 调用 LLM。
+- `importance`/衰减/排序先用确定性公式（`evidence_count`、`verified_at`、`last_used_at`、`use_count`、feedback）；没有评测数据前不引入自训练模型或学习排序。
+
+### 22.2 检索管线
+
+服务端 `retrieve` 应按以下顺序执行（允许服务端省略不适用的步骤）：
+
+1. SQL 精确过滤 `status=active`、scope/ACL、有效期、kind、strength、memory_class；
+2. 结构化匹配当前上下文与 `failure_match`、错误文本、路径、符号、工具名；
+3. FTS/BM25 关键词召回；
+4. 可选的 embedding 语义召回；
+5. 合并去重（id、fact_key）；
+6. hard/core 优先，按 token 预算裁剪；
+7. 返回 claims，并在 `match_reason`/`score` 中标注召回依据。
+
+要求：
+
+- 服务端必须记录所用 embedding 模型/版本和索引版本；模型/索引变化必须重建或重建标记；
+- 不同 embedding 模型的分数不可直接比较；更换模型后旧索引不得继续作为同一向量空间使用；
+- `health` 建议暴露 `embedding_model`、`index_version`、`retrieval_modes`（fts/vector）；
+- 没有向量索引时必须明确只使用 FTS/结构化检索，不能把关键词结果伪装成语义召回；
+- 检索结果排序不能依赖每轮 LLM 重排；如用 reranker，应是本地、可复现、可配置的小模型。
+
+### 22.3 模型使用限制
+
+- embedding：使用预训练模型推理；本地优先；不需要训练；
+- LLM：只用于离线/异步编译（抽取、摘要、根因/替代建议、冲突提议）；提示和输出 schema 必须版本化；输出不合法或低置信时进入 review，不能直接成为 `active`/`hard`/`core`；
+- 不把完整会话日志发给 LLM；只发送必要的证据摘要和来源；
+- embedding 模型与 tokenizer 是两件事，字段和版本分别记录；
+- LLM 不可用时，服务必须仍能用规则、FTS、结构化匹配和已有 claims 工作（fail-open）。
+
+### 22.4 MVP 算法
+
+- SQL + FTS/BM25 + 可选 embedding；
+- 确定性去重/冲突/状态/预算/guard；
+- 可选离线 LLM 编译器，输出进审核队列；
+- 不自训练神经网络、不做每轮 LLM；
+- 先测 Recall、旧版本误用率、同一失败签名复犯率、延迟和 token，再决定是否引入 reranker 或学习排序。
+
 ## 外部参考
 
 见 `protocol/AUDIT-SOURCES.md`（本轮审计用到的 Mem0/LangMem/Graphiti/Letta/A-MEM/MemoryBank/Reflexion/MemOS 等来源）。

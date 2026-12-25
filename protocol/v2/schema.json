@@ -1460,6 +1460,23 @@
             }
           },
           "additionalProperties": true
+        },
+        "embedding_model": {
+          "type": "string"
+        },
+        "index_version": {
+          "type": "string"
+        },
+        "retrieval_modes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "fts",
+              "vector",
+              "structured"
+            ]
+          }
         }
       },
       "additionalProperties": true,

@@ -15,5 +15,11 @@
     "max_request_bytes": 65536,
     "max_response_bytes": 131072,
     "max_claims": 100
-  }
+  },
+  "embedding_model": "bge-m3",
+  "index_version": "1",
+  "retrieval_modes": [
+    "fts",
+    "vector"
+  ]
 }
