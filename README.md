@@ -166,6 +166,41 @@ cli <query-text> <k>
 | `maxSeenPerSession` | `2000` | 每个会话的去重条目上限 |
 | `debug` | `false` | 输出候选后端失败与 query/候选数量诊断到 stderr；也支持 `MEMX_DEBUG=1` |
 
+### v2 服务模式（可选）
+
+`mode: v2`（未写 `mode` 但提供了 `serviceUrl` 或 `serviceSocket` 时自动选择）会走 [Protocol v2](./protocol/v2/README.md)，不再 spawn `cand_cli`。当前 v2 消费者已接入 `retrieve`：构造当前 step 的上下文（含最近 tool/result、错误、路径）、按 token 预算选择 claim、渲染 `jsonl-v1` 卡片并注入；`core` 记忆使用独立预算，`soft` 记忆按会话去重，`hard`/`core` 可反复出现。`guard`、`observe`、`feedback`、`forget` 等操作已在协议中定义，但插件端尚未接入。
+
+```yaml
+mode: v2
+serviceUrl: http://127.0.0.1:39000/v2
+# 或者 serviceSocket: /run/dsh-memx.sock
+tokenizer: deepseek-v3
+maxTokens: 900
+coreBudgetTokens: 512
+k: 10
+queryEveryStep: true
+scope:
+  org: personal
+  user: root
+  project: mod-framework
+```
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `mode` | `legacy`（配置了 service 时为 `v2`） | `legacy` 走现有 CLI，`v2` 走协议服务 |
+| `serviceUrl` / `serviceSocket` / `servicePath` | 无 / 无 / `/v2` | v2 服务地址；HTTP(S) 或 Unix socket |
+| `tokenizer` | `MEMX_TOKENIZER` 或 `unknown` | 传给服务的 tokenizer 标识，用于 token 计费 |
+| `maxTokens` | `900` | 总 token 预算；插件会先预留 header token |
+| `coreBudgetTokens` | `min(maxTokens, 512)` | core 记忆专用预算 |
+| `headerTokens` | 按 header/close 估算 | 覆盖插件外框的 token 预留 |
+| `k` / `maxPerClaim` | `10` / `120` | 请求的候选上限 / 单条上限 |
+| `queryEveryStep` | `true` | 每个 step 都调用 `retrieve`；设为 `false` 时只在 step 1 调用 |
+| `render` | `{format: jsonl-v1, version: 1}` | 渲染契约；也可用 `renderFormat`/`renderVersion` |
+| `scope` | 从 `USER`/`cwd` 推导 | 传给服务的隔离维度（org/user/project/platform/kernel 等） |
+| `maxResponseBytes` | `262144` | 服务响应最大字节数 |
+| `maxExcludeIds` | `500` | 请求里携带的已推送 id 上限 |
+| `asOf` / `cwd` | 无 / session cwd | 回放时间 / 工作目录覆盖（测试用） |
+
 ### 去重状态的恢复
 
 同一会话已推过的命中 id 会写进注入消息的 `source.ids`。之后每次 pre-step：

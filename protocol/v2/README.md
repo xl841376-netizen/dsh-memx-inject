@@ -80,8 +80,12 @@ JSON Schema 位于 [./schema.json](./schema.json)。本文件描述线上报文�
 ## 6. token 与渲染契约
 
 - 请求 MUST 带 `render.format`/`render.version` 与 `tokenizer`；
-- 默认 `render.format=jsonl-v1`：每条 claim 一行完整 JSON，字段顺序固定；改变格式 MUST 改变 `render.version`；
-- 服务端按该契约返回每条 claim 的 `tokens`；插件不得用字符数估算替代；
+- 默认 `render.format=jsonl-v1`：每条 claim 渲染为 `$defs/ModelCard` 投影，键顺序固定为：
+  `id, kind, memory_class, strength, title, gist, applies_when, must, must_not, instead, because, symptom, failure_match, verify, scope, status, confidence, evidence_count, observed_at, valid_to, verified_at, source`；
+- 渲染时省略值为 `undefined`/`null`/空字符串/空数组/空对象的字段；字符串中的 `<memory-candidates>`/`</memory-candidates>` 必须替换为 `[memory-candidates]`；
+- 每条卡片是单行 JSON（无缩进）；插件在卡片前后加固定 header/close，header 的 token 由插件从总预算中预留；
+- 服务端按该投影返回每条 claim 的 `tokens`；插件不得用字符数估算替代；
+- 改变字段集、顺序或省略规则 MUST 改变 `render.version`；
 - 响应/health 的 `tokenizer` 必须与实际计算一致；
 - 若 tokenizer 改变但协议版本不变，服务端 MUST 在 `/health` 中暴露新的 tokenizer 标识，插件应重新请求/缓存。
 

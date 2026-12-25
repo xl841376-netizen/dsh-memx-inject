@@ -202,6 +202,118 @@
         "target"
       ]
     },
+    "ModelCard": {
+      "type": "object",
+      "description": "jsonl-v1 model-card projection. Keys with undefined/null/empty values are omitted; the key order is fixed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "fact",
+            "constraint",
+            "procedure",
+            "negative_result",
+            "episodic"
+          ]
+        },
+        "memory_class": {
+          "type": "string",
+          "enum": [
+            "retrieval",
+            "core"
+          ]
+        },
+        "strength": {
+          "type": "string",
+          "enum": [
+            "hard",
+            "soft"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "gist": {
+          "type": "string"
+        },
+        "applies_when": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "must": {
+          "type": "string"
+        },
+        "must_not": {
+          "type": "string"
+        },
+        "instead": {
+          "type": "string"
+        },
+        "because": {
+          "type": "string"
+        },
+        "symptom": {
+          "type": "string"
+        },
+        "failure_match": {
+          "$ref": "#/$defs/FailureMatch"
+        },
+        "verify": {
+          "$ref": "#/$defs/Verify"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "uncertain",
+            "refuted",
+            "superseded"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "evidence_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "valid_to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "verified_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "memory_class",
+        "strength",
+        "title",
+        "status"
+      ]
+    },
     "Claim": {
       "type": "object",
       "properties": {

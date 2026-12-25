@@ -6,6 +6,7 @@
  * 任何异常/超时都原样放行（fail-open），绝不影响正常对话。
  */
 import { spawn } from 'node:child_process';
+import { applyV2 } from './v2/index.js';
 
 export const name = 'memx-inject';
 // 服务名是 agentLoop（dsh-agent-loop: super(ctx,"agentLoop")）；
@@ -203,6 +204,13 @@ function runCandidates(text, k, options) {
 }
 
 export function apply(ctx, config = {}) {
+  const mode = typeof config.mode === 'string'
+    ? config.mode
+    : (config.serviceUrl || config.serviceSocket || config.service ? 'v2' : 'legacy');
+  if (mode === 'v2') {
+    applyV2(ctx, config);
+    return;
+  }
   const enabled = config.enabled !== false;
   // 2026-11-09：topK 2→10。旧值让 memcand 已算好的同族条目在最后一层被砍掉
   // （实测 npu 族前 12 条分数连续 0.682→0.539，全是有用的）。真正决定"推几条"
