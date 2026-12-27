@@ -1,0 +1,21 @@
+{
+  "name": "dsh-memx-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local SQLite memory service for dsh-memx-inject Protocol v2",
+  "type": "module",
+  "main": "src/server.js",
+  "bin": {
+    "memx-service": "bin/memx-service",
+    "memx-extract-sessions": "bin/memx-extract-sessions",
+    "memx-backfill-guards": "bin/memx-backfill-guards"
+  },
+  "scripts": {
+    "start": "node bin/memx-service",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "license": "MIT"
+}

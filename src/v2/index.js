@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { buildV2Context } from './context.js';
 import { serviceRequest } from './client.js';
 import { selectClaims, renderBlock, headerTokenReserve } from './cards.js';
+import { createObserver } from './observe.js';
+import { findGuard, guardDecision, prepareGuards } from './guards.js';
+import { registerMemoryCommand } from './command.js';
 
 const MAX_TRACKED_SESSIONS = 200;
 
@@ -11,6 +14,7 @@ export function applyV2(ctx, config = {}) {
   const serviceUrl = config.serviceUrl || service.url;
   const serviceSocket = config.serviceSocket || service.socketPath;
   const servicePath = config.servicePath || service.path || '/v2';
+  const serviceToken = config.serviceToken || service.token || config.authToken;
   const timeoutMs = config.timeoutMs ?? 6000;
   const maxResponseBytes = config.maxResponseBytes ?? 256 * 1024;
   const maxTokens = config.maxTokens ?? 900;
@@ -20,11 +24,14 @@ export function applyV2(ctx, config = {}) {
   const maxPerClaim = config.maxPerClaim ?? 120;
   const renderFormat = config.render?.format ?? config.renderFormat ?? 'jsonl-v1';
   const renderVersion = config.render?.version ?? config.renderVersion ?? 1;
-  const tokenizer = config.tokenizer || process.env.MEMX_TOKENIZER || 'unknown';
+  const tokenizer = config.tokenizer || process.env.MEMX_TOKENIZER || 'chars-mixed-v1';
   const queryEveryStep = config.queryEveryStep !== false;
   const historyEvents = config.historyEvents ?? 400;
   const maxSeenPerSession = config.maxSeenPerSession ?? 2000;
   const maxExcludeIds = config.maxExcludeIds ?? 500;
+  const guardEnabled = config.guard !== false;
+  const guardTtlMs = config.guardTtlMs ?? 5 * 60 * 1000;
+  const observeEnabled = config.observe !== false;
   const capabilities = Array.isArray(config.capabilities)
     ? config.capabilities
     : ['token-counts', 'as-of', renderFormat];
@@ -54,7 +61,56 @@ export function applyV2(ctx, config = {}) {
     }
   };
 
+  const guardCache = new Map();
+  const observeScopes = new Map();
+  const commitGuards = (sid, guards) => {
+    if (guardCache.has(sid)) guardCache.delete(sid);
+    guardCache.set(sid, guards);
+    while (guardCache.size > MAX_TRACKED_SESSIONS) {
+      const oldest = guardCache.keys().next().value;
+      if (oldest === sid) break;
+      guardCache.delete(oldest);
+    }
+  };
+  const observer = createObserver({
+    enabled: observeEnabled,
+    serviceUrl,
+    serviceSocket,
+    servicePath,
+    timeoutMs,
+    maxResponseBytes,
+    batchMs: config.observeBatchMs,
+    batchSize: config.observeBatchSize,
+    observeToolSuccess: config.observeToolSuccess === true,
+    authToken: serviceToken,
+    scope: config.scope,
+    getScope: (sid) => observeScopes.get(String(sid)),
+    log,
+  });
+
   ctx.effect(() => {
+    const offToolResult = ctx.on('tools/result', (exec, result) => {
+      if (!enabled) return;
+      try {
+        observer.observeToolResult(exec, result);
+      } catch (e) {
+        log?.('observe tool result error:', e?.message ?? String(e));
+      }
+    });
+    const offPreExecute = ctx.on('tools/pre-execute', async (exec, next) => {
+      if (!enabled || !guardEnabled) return next();
+      try {
+        const sid = exec?.agent?.session?.id;
+        if (typeof sid !== 'string' || sid.length === 0) return next();
+        const matched = findGuard(guardCache.get(sid), exec, Date.now());
+        if (!matched) return next();
+        log?.(`guard matched claim=${matched.claim_id} tool=${exec.name}`);
+        return guardDecision(matched) ?? next();
+      } catch (e) {
+        log?.('guard error:', e?.message ?? String(e));
+        return next();
+      }
+    });
     const off = ctx.on('agent/pre-step', async (payload, next) => {
       const base = await next();
       if (!enabled || !base || base.kind !== 'enter') return base;
@@ -69,6 +125,18 @@ export function applyV2(ctx, config = {}) {
           log,
         });
         const sid = String(built.context.session_id || 'default');
+        observeScopes.delete(sid);
+        observeScopes.set(sid, built.context.scope);
+        while (observeScopes.size > MAX_TRACKED_SESSIONS) {
+          const oldest = observeScopes.keys().next().value;
+          if (oldest === sid) break;
+          observeScopes.delete(oldest);
+        }
+        for (const item of Array.isArray(payload.messages) ? payload.messages : []) {
+          if (!item || item.role !== 'user') continue;
+          if (item.source && item.source.kind !== 'user') continue;
+          observer.observeUserCorrection(sid, payload.turn, item, built.context.scope);
+        }
         const state = pushed.get(sid);
         let seen;
         if (!state) {
@@ -103,12 +171,16 @@ export function applyV2(ctx, config = {}) {
           timeoutMs,
           signal: payload.signal,
           maxResponseBytes,
+          authToken: serviceToken,
           log,
         });
         if (payload.signal?.aborted) return base;
 
-        if (Array.isArray(response.guards) && response.guards.length > 0) {
-          log?.('guards returned, but v2 guard execution is not implemented yet');
+        if (Array.isArray(response.guards)) {
+          commitGuards(sid, prepareGuards(response.guards, {
+            nowMs: Date.now(),
+            ttlMs: guardTtlMs,
+          }));
         }
         const serverTimeMs = Date.parse(response.server_time);
         const selection = selectClaims(Array.isArray(response.claims) ? response.claims : [], {
@@ -156,6 +228,23 @@ export function applyV2(ctx, config = {}) {
         return base;
       }
     });
-    return () => { try { off(); } catch {} };
+    return () => {
+      observer.dispose();
+      try { off(); } catch {}
+      try { offPreExecute?.(); } catch {}
+      try { offToolResult?.(); } catch {}
+    };
   }, 'memx-inject v2 lifecycle');
+
+  registerMemoryCommand(ctx, {
+    serviceUrl,
+    serviceSocket,
+    servicePath,
+    timeoutMs,
+    maxResponseBytes,
+    authToken: serviceToken,
+    scope: config.scope,
+    searchK: config.searchK,
+    log,
+  });
 }

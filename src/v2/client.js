@@ -9,7 +9,7 @@ export function serviceRequest(request, options = {}) {
   return new Promise((resolve, reject) => {
     const {
       serviceUrl, serviceSocket, servicePath = '/v2',
-      timeoutMs = 6000, signal, maxResponseBytes = 256 * 1024,
+      timeoutMs = 6000, signal, maxResponseBytes = 256 * 1024, authToken,
     } = options;
     if (!serviceUrl && !serviceSocket) {
       reject(new Error('v2 serviceUrl/serviceSocket is not configured'));
@@ -47,6 +47,9 @@ export function serviceRequest(request, options = {}) {
 
     const body = Buffer.from(JSON.stringify(request), 'utf8');
     requestOptions.headers['content-length'] = body.length;
+    if (typeof authToken === 'string' && authToken.length > 0) {
+      requestOptions.headers.authorization = `Bearer ${authToken}`;
+    }
 
     const controller = new AbortController();
     let settled = false;

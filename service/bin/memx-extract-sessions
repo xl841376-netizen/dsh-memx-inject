@@ -1,0 +1,505 @@
+#!/usr/bin/env node
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { openDatabase } from '../src/db.js';
+import { MemoryService } from '../src/service.js';
+import { createModelClient, providerFromEnv } from '../src/model.js';
+
+const HELP = `Usage: memx-extract-sessions [options]
+
+Extract durable memories from archived DSH sessions using an OpenAI-compatible model,
+then write them to the memx service database.
+
+Options:
+  --sessions-dir <dir>    DSH sessions directory (default: $DSH_HOME/sessions)
+  --db <path>             memx SQLite database (default: $DSH_HOME/memx/memory.sqlite)
+  --session <id>          Process only this session id (repeatable)
+  --limit <n>             Process at most n sessions after filtering
+  --chunk-chars <n>       Transcript characters per model request (default: 160000)
+  --max-claims <n>        Maximum claims accepted per model response (default: 20)
+  --chunk-index <n>       Process only these 1-based chunk indexes (repeatable)
+  --auto                  Scan idle sessions automatically and skip sessions already recorded in state
+  --idle-days <n>         With --auto, require the last message to be at least n days old (default: 7)
+  --state <path>          Auto-mode processed-session state file
+  --out <dir>             Save raw per-call model results under this directory
+  --include-current       Include the session named by $DSH_SESSION_ID
+  --model <name>          Override $MEMX_LLM_MODEL
+  --base-url <url>        Override $MEMX_LLM_BASE_URL
+  --help                  Show this help
+
+Model selection comes from MEMX_LLM_BASE_URL, MEMX_LLM_MODEL, MEMX_LLM_API_KEY,
+and MEMX_LLM_TIMEOUT_MS. The model must return a JSON object with a claims array.`;
+
+function parseArgs(argv) {
+  const dshHome = process.env.DSH_HOME || join(homedir(), '.dsh');
+  const options = {
+    sessionsDir: join(dshHome, 'sessions'),
+    db: join(dshHome, 'memx', 'memory.sqlite'),
+    sessionIds: [],
+    limit: 0,
+    chunkChars: 160000,
+    maxClaims: 20,
+    chunkIndices: [],
+    out: '',
+    includeCurrent: false,
+    auto: false,
+    idleDays: 7,
+    state: join(dshHome, 'memx', 'session-auto-state.json'),
+    model: undefined,
+    baseUrl: undefined,
+  };
+  const take = (i, name) => {
+    const value = argv[i + 1];
+    if (!value || value.startsWith('--')) throw new Error(`${name} requires a value`);
+    return value;
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--help' || arg === '-h') {
+      process.stdout.write(`${HELP}\n`);
+      process.exit(0);
+    } else if (arg === '--include-current') {
+      options.includeCurrent = true;
+    } else if (arg === '--auto') {
+      options.auto = true;
+    } else if (arg === '--sessions-dir') {
+      options.sessionsDir = resolve(take(i++, arg));
+    } else if (arg === '--db') {
+      options.db = resolve(take(i++, arg));
+    } else if (arg === '--session') {
+      options.sessionIds.push(take(i++, arg));
+    } else if (arg === '--limit') {
+      options.limit = Number(take(i++, arg));
+    } else if (arg === '--chunk-chars') {
+      options.chunkChars = Number(take(i++, arg));
+    } else if (arg === '--max-claims') {
+      options.maxClaims = Number(take(i++, arg));
+    } else if (arg === '--chunk-index') {
+      options.chunkIndices.push(Number(take(i++, arg)));
+    } else if (arg === '--out') {
+      options.out = resolve(take(i++, arg));
+    } else if (arg === '--model') {
+      options.model = take(i++, arg);
+    } else if (arg === '--base-url') {
+      options.baseUrl = take(i++, arg);
+    } else if (arg === '--idle-days') {
+      options.idleDays = Number(take(i++, arg));
+    } else if (arg === '--state') {
+      options.state = resolve(take(i++, arg));
+    } else {
+      throw new Error(`unknown argument ${arg}`);
+    }
+  }
+  if (!Number.isInteger(options.limit) || options.limit < 0) throw new Error('--limit must be a non-negative integer');
+  if (!Number.isInteger(options.chunkChars) || options.chunkChars < 4000) throw new Error('--chunk-chars must be at least 4000');
+  if (!Number.isInteger(options.maxClaims) || options.maxClaims < 1) throw new Error('--max-claims must be at least 1');
+  if (options.chunkIndices.some((index) => !Number.isInteger(index) || index < 1)) throw new Error('--chunk-index values must be positive integers');
+  if (!Number.isFinite(options.idleDays) || options.idleDays < 0) throw new Error('--idle-days must be a non-negative number');
+  if (options.auto && options.chunkIndices.length > 0) throw new Error('--auto cannot be combined with --chunk-index');
+  return options;
+}
+
+const SYSTEM_PROMPT = `你是 DSH（DeepSeek Harness）的长期记忆提取器。下面是从一个归档会话中抽出的用户消息、历史压缩摘要和助手最终回复；你不会看到工具调用细节。
+
+只提取未来在新会话里仍然有用、可独立理解的长期记忆。输出一个 JSON 对象，不要输出 Markdown 或任何额外文字：
+{"claims":[{"kind":"fact|constraint|procedure|negative_result|episodic","fact_key":"stable-key","title":"short title","gist":"optional summary","applies_when":"optional trigger","must":"optional requirement","must_not":"optional prohibition","instead":"optional alternative","because":"optional reason","symptom":"optional failure symptom","failure_match":{"tool":"bash","arguments_contains":"optional substring","arguments_regex":"optional regex"},"verify":{"command":"optional command","expect":"optional output"},"situation":"optional episodic situation","action":"optional episodic action","result":"optional episodic result","lesson":"optional episodic lesson","confidence":0.0,"tags":["optional short tags"]}]}
+
+规则：
+- 最多 __MAX_CLAIMS__ 条；没有可长期保留的内容时返回 {"claims":[]}；
+- 优先提取：用户长期偏好/约束/纠偏、项目决定、环境与设备约束、已经验证的技术结论、可复用的操作步骤、失败根因与规避办法；
+- 不要把临时命令输出、一次性状态、未经证实的猜测、闲聊或会话本身的过程摘要写成记忆；
+- 每条必须能在摘录中找到依据；不要编造，不要补全记录里没有的事实；不确定的内容不要提取，或把 confidence 降到 0.5 以下；
+- 删除密钥、令牌、密码、Cookie、私钥、个人隐私数据，不要复制整段会话；
+- 对 negative_result，如果记录里能明确对应到某个工具/命令失败，填写 failure_match；不能确定工具或触发参数时省略，不要编造；
+- title 精炼且能独立理解；fact_key 使用稳定、短的英文/拼音/符号键，不要用随机会话哈希；
+- tags 只放少量短标签；不要输出 scope、状态或审核字段。`;
+
+const KIND_MAP = new Map([
+  ['fact', 'fact'],
+  ['constraint', 'constraint'],
+  ['procedure', 'procedure'],
+  ['negative_result', 'negative_result'],
+  ['episodic', 'episodic'],
+  ['preference', 'constraint'],
+  ['rule', 'constraint'],
+  ['decision', 'fact'],
+  ['lesson', 'episodic'],
+  ['event', 'episodic'],
+]);
+const STRING_FIELDS = [
+  'fact_key', 'gist', 'applies_when', 'must', 'must_not', 'instead', 'because',
+  'symptom', 'situation', 'action', 'result', 'lesson',
+];
+const MAX_FIELD_CHARS = { fact_key: 200, title: 240, gist: 2000 };
+
+function clip(value, max) {
+  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+function normalizeTitle(value) {
+  return clip(value, 300).toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+}
+
+function parseJsonObject(text) {
+  let cleaned = String(text ?? '').trim();
+  cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('model response contained no JSON object');
+  return JSON.parse(cleaned.slice(start, end + 1));
+}
+
+function cleanClaim(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const kind = KIND_MAP.get(String(raw.kind ?? '').toLowerCase());
+  if (!kind) return null;
+  const title = clip(raw.title, 240);
+  if (!title) return null;
+  const claim = { kind, memory_class: 'retrieval', strength: 'soft', title };
+  for (const field of STRING_FIELDS) {
+    const value = raw[field];
+    if (typeof value === 'string' && value.trim()) {
+      claim[field] = clip(value, MAX_FIELD_CHARS[field] ?? 2000);
+    }
+  }
+  const tags = Array.isArray(raw.tags)
+    ? raw.tags.map((tag) => clip(tag, 60)).filter(Boolean).slice(0, 12)
+    : [];
+  if (tags.length > 0) claim.tags = tags;
+  if (raw.failure_match && typeof raw.failure_match === 'object' && !Array.isArray(raw.failure_match)) {
+    const match = {};
+    if (typeof raw.failure_match.tool === 'string' && raw.failure_match.tool.trim()) match.tool = clip(raw.failure_match.tool, 80);
+    if (typeof raw.failure_match.arguments_contains === 'string' && raw.failure_match.arguments_contains.trim()) match.arguments_contains = clip(raw.failure_match.arguments_contains, 500);
+    if (typeof raw.failure_match.arguments_regex === 'string' && raw.failure_match.arguments_regex.trim()) match.arguments_regex = clip(raw.failure_match.arguments_regex, 500);
+    if (Object.keys(match).length > 0) claim.failure_match = match;
+  }
+  if (raw.verify && typeof raw.verify === 'object' && !Array.isArray(raw.verify)) {
+    const verify = {};
+    if (typeof raw.verify.command === 'string' && raw.verify.command.trim()) verify.command = clip(raw.verify.command, 500);
+    if (typeof raw.verify.expect === 'string' && raw.verify.expect.trim()) verify.expect = clip(raw.verify.expect, 500);
+    if (Object.keys(verify).length > 0) claim.verify = verify;
+  }
+  if (typeof raw.confidence === 'number' && Number.isFinite(raw.confidence)) {
+    claim.confidence = Math.min(1, Math.max(0, raw.confidence));
+  }
+  return claim;
+}
+
+function findSessionFiles(root) {
+  const files = [];
+  const walk = (dir, depth) => {
+    if (depth > 3) return;
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full, depth + 1);
+      else if (entry.isFile() && entry.name === 'session.v4.jsonl.zstd') files.push(full);
+    }
+  };
+  walk(root, 0);
+  return files.sort();
+}
+
+function textFromContent(content) {
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((part) => part && part.type === 'text' && typeof part.text === 'string')
+    .map((part) => part.text)
+    .join('\n');
+}
+
+function readSession(file) {
+  const raw = execFileSync('zstd', ['-dc', file], { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
+  let id = '';
+  let cwd = '';
+  let createdAt = null;
+  let lastTime = null;
+  let origin = '';
+  let delegationDepth = 0;
+  const blocks = [];
+  let userChars = 0;
+
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    let event;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (event.type === 'session') {
+      id = String(event.id || id);
+      cwd = String(event.cwd || cwd);
+      createdAt = Number.isFinite(event.createdAt) ? event.createdAt : createdAt;
+      origin = String(event.origin || origin);
+      delegationDepth = Number.isFinite(event.delegationDepth) ? event.delegationDepth : delegationDepth;
+      continue;
+    }
+    const data = event.data || {};
+    if (Number.isFinite(event.time)) {
+      if (lastTime === null || event.time > lastTime) lastTime = event.time;
+    }
+    if (event.type === 'user/message') {
+      const source = data.source && typeof data.source === 'object' ? data.source : {};
+      const kind = String(source.kind || '');
+      const text = textFromContent(data.content).trim();
+      if (!text) continue;
+      if (kind === 'user') {
+        blocks.push({ role: '用户', text });
+        userChars += text.length;
+      } else if (kind === 'compact-checkpoint') {
+        blocks.push({ role: '历史压缩摘要', text });
+      } else if (kind === 'goal') {
+        blocks.push({ role: '用户目标', text });
+      }
+    } else if (event.type === 'assistant/message') {
+      const message = data.message && typeof data.message === 'object' ? data.message : {};
+      const text = textFromContent(message.content).trim();
+      if (text) blocks.push({ role: '助手', text });
+    }
+  }
+
+  let title = '';
+  const firstUser = blocks.find((block) => block.role === '用户');
+  if (firstUser) title = clip(firstUser.text, 120);
+  return {
+    id: id || file.split('/').slice(-2, -1)[0] || 'session',
+    file,
+    cwd,
+    title: title || id,
+    createdAt,
+    lastTime,
+    origin,
+    delegationDepth,
+    userChars,
+    blocks,
+  };
+}
+
+function splitLongBlock(block, maxChars) {
+  if (block.text.length <= maxChars) return [block];
+  const parts = [];
+  for (let start = 0; start < block.text.length; start += maxChars) {
+    parts.push({ role: block.role, text: block.text.slice(start, start + maxChars) });
+  }
+  return parts;
+}
+
+function loadAutoState(file) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { sessions: {} };
+    return { sessions: parsed.sessions && typeof parsed.sessions === 'object' && !Array.isArray(parsed.sessions) ? parsed.sessions : {} };
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { sessions: {} };
+    throw new Error(`cannot read auto state ${file}: ${error.message}`);
+  }
+}
+
+function saveAutoState(file, state) {
+  fs.mkdirSync(dirname(file), { recursive: true });
+  const temp = `${file}.tmp`;
+  fs.writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(temp, file);
+}
+
+function makeChunks(session, chunkChars) {
+  const header = `会话 ID: ${session.id}\n工作目录: ${session.cwd || '(unknown)'}\n标题: ${session.title}\n`;
+  const budget = Math.max(1000, chunkChars - header.length);
+  const chunks = [];
+  let current = '';
+  for (const block of session.blocks) {
+    for (const part of splitLongBlock(block, budget)) {
+      const rendered = `[${part.role}]\n${part.text}\n\n`;
+      if (rendered.length > budget) {
+        if (current) { chunks.push(current); current = ''; }
+        for (let start = 0; start < rendered.length; start += budget) {
+          chunks.push(rendered.slice(start, start + budget));
+        }
+        continue;
+      }
+      if (current.length + rendered.length > budget && current) {
+        chunks.push(current);
+        current = '';
+      }
+      current += rendered;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks.map((body, index) => `${header}片段: ${index + 1}/${Math.max(1, chunks.length)}\n\n${body}`);
+}
+
+function safeFactKey(claim, sessionId, title) {
+  const explicit = clip(claim.fact_key, 200);
+  if (explicit) return explicit.replace(/\s+/g, '-');
+  return `session-${sessionId.slice(0, 12)}-${createHash('sha256').update(normalizeTitle(title)).digest('hex').slice(0, 16)}`;
+}
+
+async function callModel(llm, system, prompt, maxTokens) {
+  let lastError;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const startedAt = Date.now();
+      const text = await llm.chat({ system, user: prompt, maxTokens, temperature: 0 });
+      return { text, durationMs: Date.now() - startedAt, attempt };
+    } catch (error) {
+      lastError = error;
+      if (attempt < 3) await new Promise((resolveSleep) => setTimeout(resolveSleep, attempt * 3000));
+    }
+  }
+  throw lastError;
+}
+
+async function main() {
+  let options;
+  try { options = parseArgs(process.argv.slice(2)); } catch (error) {
+    process.stderr.write(`${error.message}\n\n${HELP}\n`);
+    process.exit(2);
+  }
+
+  const provider = providerFromEnv('MEMX_LLM', {
+    ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
+    ...(options.model ? { model: options.model } : {}),
+  });
+  if (!provider) {
+    process.stderr.write('MEMX_LLM_BASE_URL and MEMX_LLM_MODEL are required (or pass --base-url/--model)\n');
+    process.exit(2);
+  }
+  const llm = createModelClient(provider);
+  const systemPrompt = SYSTEM_PROMPT.replace('__MAX_CLAIMS__', String(options.maxClaims));
+  const activeSessionId = process.env.DSH_SESSION_ID || '';
+  const seen = new Set();
+  const targetIds = new Set(options.sessionIds);
+  const autoState = options.auto ? loadAutoState(options.state) : { sessions: {} };
+  const idleBefore = Date.now() - options.idleDays * 86400000;
+  const files = findSessionFiles(options.sessionsDir);
+  const sessions = [];
+  let skippedCurrent = 0;
+  let skippedEmpty = 0;
+  let skippedProcessed = 0;
+  let skippedSubagent = 0;
+  let skippedRecent = 0;
+  for (const file of files) {
+    const session = readSession(file);
+    if (targetIds.size > 0 && !targetIds.has(session.id)) continue;
+    if (!options.includeCurrent && activeSessionId && session.id === activeSessionId) { skippedCurrent += 1; continue; }
+    if (options.auto) {
+      if (autoState.sessions[session.id]) { skippedProcessed += 1; continue; }
+      if (session.origin === 'subagent' || session.delegationDepth > 0) { skippedSubagent += 1; continue; }
+      if (!Number.isFinite(session.lastTime) || session.lastTime > idleBefore) { skippedRecent += 1; continue; }
+    }
+    if (!session.blocks.length || session.userChars === 0) { skippedEmpty += 1; continue; }
+    sessions.push(session);
+  }
+  if (options.limit > 0) sessions.splice(options.limit);
+  if (sessions.length === 0) {
+    process.stdout.write('没有符合条件的会话。\n');
+    return;
+  }
+
+  fs.mkdirSync(dirname(options.db), { recursive: true });
+  if (options.out) fs.mkdirSync(options.out, { recursive: true });
+  const db = openDatabase(options.db);
+  const service = new MemoryService(db);
+  const startedAt = Date.now();
+  const stats = {
+    sessions: sessions.length,
+    skippedCurrent,
+    skippedEmpty,
+    skippedProcessed,
+    skippedSubagent,
+    skippedRecent,
+    chunks: 0,
+    calls: 0,
+    claims: 0,
+    approved: 0,
+    failedChunks: 0,
+    inputChars: 0,
+    outputChars: 0,
+    modelMs: 0,
+  };
+  const owner = process.env.USER || 'root';
+  try {
+    for (const session of sessions) {
+      const chunks = makeChunks(session, options.chunkChars);
+      let sessionClaims = 0;
+      let sessionFailed = 0;
+      process.stdout.write(`\n[${session.id}] ${session.blocks.length} blocks, ${chunks.length} chunk(s), user ${session.userChars} chars\n`);
+      for (let index = 0; index < chunks.length; index += 1) {
+        if (options.chunkIndices.length > 0 && !options.chunkIndices.includes(index + 1)) continue;
+        const chunk = chunks[index];
+        stats.chunks += 1;
+        stats.inputChars += chunk.length;
+        const prompt = `请提取以下 DSH 会话片段中的长期记忆：\n\n${chunk}`;
+        try {
+          const result = await callModel(llm, systemPrompt, prompt, 8000);
+          stats.calls += 1;
+          stats.modelMs += result.durationMs;
+          stats.outputChars += result.text.length;
+          const parsed = parseJsonObject(result.text);
+          const rawClaims = Array.isArray(parsed.claims) ? parsed.claims : [];
+          if (options.out) {
+            fs.writeFileSync(
+              join(options.out, `${session.id}-${String(index + 1).padStart(2, '0')}.json`),
+              JSON.stringify({ session_id: session.id, chunk: index + 1, chunks: chunks.length, model: llm.model, duration_ms: result.durationMs, attempt: result.attempt, raw: parsed }, null, 2),
+            );
+          }
+          for (const raw of rawClaims.slice(0, options.maxClaims)) {
+            const claim = cleanClaim(raw);
+            if (!claim) continue;
+            const titleKey = normalizeTitle(claim.title);
+            if (seen.has(titleKey)) continue;
+            seen.add(titleKey);
+            const factKey = safeFactKey(claim, session.id, claim.title);
+            claim.fact_key = factKey;
+            claim.scope = { user: owner };
+            claim.tags = [...new Set([...(claim.tags || []), 'session-extract', `session:${session.id}`])].slice(0, 16);
+            const remembered = service.remember({
+              requested_by: 'agent',
+              claim,
+              evidence: [{
+                type: 'imported',
+                observed_at: Number.isFinite(session.lastTime) ? new Date(session.lastTime).toISOString() : undefined,
+                source: { kind: 'session-extract', session_id: session.id, session_file: session.file, chunk: index + 1, chunks: chunks.length, model: llm.model },
+                excerpt: chunk.slice(0, 1000),
+              }],
+            });
+            stats.claims += 1;
+            service.review({
+              claim_id: remembered.claim_id,
+              action: 'approve',
+              reviewer: 'session-extract',
+              note: 'bulk extraction requested by user',
+            });
+            stats.approved += 1;
+            sessionClaims += 1;
+          }
+          process.stdout.write(`  chunk ${index + 1}/${chunks.length}: ${rawClaims.length} raw, ${sessionClaims} saved, ${result.durationMs} ms\n`);
+        } catch (error) {
+          stats.failedChunks += 1;
+          sessionFailed += 1;
+          process.stderr.write(`  chunk ${index + 1}/${chunks.length} failed: ${error?.message ?? String(error)}\n`);
+        }
+      }
+      if (options.auto && sessionFailed === 0) {
+        autoState.sessions[session.id] = {
+          lastTime: session.lastTime,
+          processedAt: new Date().toISOString(),
+          claims: sessionClaims,
+        };
+        saveAutoState(options.state, autoState);
+      }
+    }
+  } finally {
+    try { db.close(); } catch {}
+  }
+  const totalMs = Date.now() - startedAt;
+  process.stdout.write(`\n完成：sessions=${stats.sessions} chunks=${stats.chunks} calls=${stats.calls} claims=${stats.claims} approved=${stats.approved} failed_chunks=${stats.failedChunks} skipped_current=${stats.skippedCurrent} skipped_empty=${stats.skippedEmpty} skipped_processed=${stats.skippedProcessed} skipped_subagent=${stats.skippedSubagent} skipped_recent=${stats.skippedRecent}\n`);
+  process.stdout.write(`input_chars=${stats.inputChars} output_chars=${stats.outputChars} model_ms=${stats.modelMs} wall_ms=${totalMs} chars_per_second=${(stats.inputChars / Math.max(0.001, totalMs / 1000)).toFixed(1)}\n`);
+  if (stats.failedChunks > 0) process.exitCode = 1;
+}
+
+main().catch((error) => {
+  process.stderr.write(`${error?.stack ?? String(error)}\n`);
+  process.exit(1);
+});

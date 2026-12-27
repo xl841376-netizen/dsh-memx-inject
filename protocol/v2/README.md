@@ -25,6 +25,7 @@ JSON Schema 位于 [./schema.json](./schema.json)。本文件描述线上报文�
 | `feedback` | `FeedbackRequest` / `FeedbackResponse` | 插件 → 服务 | 使用/误用/验证结果 |
 | `health` | `HealthRequest` / `HealthResponse` | 插件 → 服务 | 版本、能力、限制 |
 | `forget` | `ForgetRequest` / `ForgetResponse` | 插件/管理端 → 服务 | 软遗忘/硬删除 |
+| `restore` | `RestoreRequest` / `RestoreResponse` | 管理端 → 服务 | 恢复被软遗忘的 claim |
 | `history` | `HistoryRequest` / `HistoryResponse` | 管理端 → 服务 | 版本与审计 |
 | `export` | `ExportRequest` / `ExportResponse` | 管理端 → 服务 | 导出 claims/evidence |
 | `review` | `ReviewRequest` / `ReviewResponse` | 管理端 → 服务 | 批准/拒绝/要求修改 |
@@ -95,6 +96,15 @@ JSON Schema 位于 [./schema.json](./schema.json)。本文件描述线上报文�
 
 插件在 `tools/pre-execute` 执行 `allow`/`ask`/`deny`；在 `tools/post-execute` 检测失败并把结果交给 `observe`。guard 命中必须能追溯到 `claim_id`/`source`。
 
+当前 DSH 插件实现采用以下固定语义：
+
+- `match.tool` 与工具名精确匹配；
+- 参数按 canonical JSON（`JSON.stringify` 解析后的参数对象）匹配；
+- `arguments_contains` 为子串匹配，`arguments_regex` 为 JavaScript `RegExp`（无 flags）；
+- `exit_code` / `error_regex` 需要工具执行结果，不在 `tools/pre-execute` 中使用；这类 guard 当前插件会跳过；
+- `decision=allow` 不拦截，`ask` / `deny` 分别映射为 DSH 的 `ask` / `deny`；`reason`、`instead`、`verify` 会合并到拒绝原因里；
+- `expires_at` 到期后失效；没有 `expires_at` 时使用插件 `guardTtlMs`。
+
 ## 8. 管理操作
 
 - `forget`：`mode=soft` 标记 tombstone/archived，立即从检索/core 排除；`mode=hard` 删除内容/证据/索引并保留审计；被 forget 的内容不得被重建管线复活；
@@ -132,5 +142,5 @@ JSON Schema 位于 [./schema.json](./schema.json)。本文件描述线上报文�
 - `protocol` 是主版本；新增可选字段可保持同版本，破坏性变更必须升版本；
 - 服务端 MUST 对版本不匹配返回 `Error.code=VERSION_MISMATCH`；
 - 插件收到错误/超时/非法 JSON 时 MUST fail-open，不注入本步候选；
-- v1 的 `id/t/v/s/o/e/snip/pinned` 只由插件的 legacy 适配层处理，不进入 v2 claim 字段；
+- v1 的 `id/t/v/s/o/e/snip/pinned` 不进入 v2 claim 字段；插件运行时已不再提供 legacy 适配层；
 - 迁移工具必须能从 v1 候选映射出 evidence/source/status/time，而不是只复制文本。

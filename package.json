@@ -1,13 +1,13 @@
 {
   "name": "dsh-memx-inject",
-  "version": "0.3.0",
-  "description": "DeepSeek Harness plugin: inject local memory candidates into context each turn, cache-safe and block-level located",
+  "version": "0.4.0",
+  "description": "DeepSeek Harness plugin: inject memx Protocol v2 memory claims into context each step",
   "type": "module",
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js"
   },
-  "files": ["src", "protocol", "cordis.patch.yml", "README.md", "LICENSE"],
+  "files": ["src", "service", "protocol", "cordis.patch.yml", "README.md", "LICENSE"],
   "scripts": {
     "test": "node --test"
   },

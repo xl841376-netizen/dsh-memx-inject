@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { openDatabase } from '../src/db.js';
+
+const dbPath = process.argv[2] || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'memx', 'memory.sqlite');
+const guards = {
+  'negative-result-no-kexec': { tool: 'bash', arguments_contains: 'kexec' },
+  'fastrpc-runtime-reload-sdsp-crash': { tool: 'bash', arguments_regex: '\\b(?:rmmod|insmod)\\b[^\\n;]*\\bfastrpc' },
+  'fastrpc-hot-reload-breaks-sdsp': { tool: 'bash', arguments_regex: '\\b(?:rmmod|insmod)\\b[^\\n;]*\\bfastrpc' },
+  'cdsprpcd-triggers-silent-reboot': { tool: 'bash', arguments_contains: 'cdsprpcd' },
+  'usrmerge-lib-symlink-tar-overwrite': { tool: 'bash', arguments_regex: '\\btar\\b[^\\n;]*\\s(?:-x|--extract)[^\\n;]*\\s-C\\s+/(?:\\s|$)' },
+};
+const db = openDatabase(dbPath);
+const update = db.prepare("UPDATE claims SET failure_match = ?, updated_at = ? WHERE id = ? AND status = 'active' AND (failure_match IS NULL OR failure_match = '')");
+const now = new Date().toISOString();
+let updated = 0;
+for (const [id, match] of Object.entries(guards)) {
+  const result = update.run(JSON.stringify(match), now, id);
+  if (result.changes > 0) updated += 1;
+}
+console.log(`updated ${updated} claim(s) with guard matches`);
+db.close();

@@ -2082,6 +2082,58 @@
         "request_id",
         "error"
       ]
+    },
+    "RestoreRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "restore"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "claim_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "claim_id"
+      ]
+    },
+    "RestoreResponse": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/Protocol"
+        },
+        "op": {
+          "const": "restore"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "claim_id": {
+          "type": "string"
+        },
+        "restored": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "protocol",
+        "op",
+        "request_id",
+        "claim_id",
+        "restored"
+      ]
     }
   }
 }

@@ -44,6 +44,7 @@ Wire protocol 见 [v2/README.md](v2/README.md)，JSON Schema 见 [v2/schema.json
 | `feedback` | 插件 → 服务 | 建议/必须实现 | 记忆是否被使用、误用、验证或反驳 |
 | `health` | 插件 → 服务 | 建议 | 版本、能力、服务时间、tokenizer、限制 |
 | `forget` | 插件/管理端 → 服务 | 必须（隐私） | 软遗忘（tombstone）或硬删除/脱敏 |
+| `restore` | 管理端 → 服务 | 可选 | 恢复被 soft forgotten 的 claim |
 | `history` | 插件/管理端 → 服务 | 建议 | 版本、状态变化、证据历史 |
 | `export` | 管理端 → 服务 | 可选 | 导出 claims/evidence |
 | `review` | 管理端 → 服务 | 可选/建议 | 人工批准、拒绝、要求修改 |
@@ -610,7 +611,7 @@ Wire protocol 见 [v2/README.md](v2/README.md)，JSON Schema 见 [v2/schema.json
 
 ## 20. 迁移与兼容
 
-- 协议版本变更必须升 `protocol`；旧插件通过 legacy 路径保留 `id/t/v/s/o/e/snip/pinned` 的映射，不让旧字段进入新 claim schema；
+- 协议版本变更必须升 `protocol`；插件运行时不再支持 v1 CLI/legacy 路径，旧字段不进入 v2 claim schema；
 - v2 服务必须接受/拒绝协议版本并给出错误码；
 - claim 字段新增采用向后兼容的附加字段；破坏性变更（字段含义、枚举、状态机）必须升版本；
 - 迁移工具/文档要覆盖从 v1 候选到 claims（证据、来源、状态、时间）的映射。

@@ -1,0 +1,156 @@
+#!/usr/bin/env node
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { openDatabase } from '../src/db.js';
+import { MemoryService } from '../src/service.js';
+import { startServer } from '../src/server.js';
+import { createModelClient, providerFromEnv } from '../src/model.js';
+import { EmbeddingIndex } from '../src/embedding.js';
+import { ObservationCompiler } from '../src/compiler.js';
+
+const HELP = `Usage: memx-service [options]
+
+Options:
+  --db <path>            SQLite database path (default: $MEMX_DB, or ~/.dsh/memx/memory.sqlite)
+  --socket <path>        listen on a Unix domain socket instead of TCP
+  --host <host>          TCP host (default: 127.0.0.1)
+  --port <port>          TCP port (default: 39000, or $MEMX_PORT)
+  --service-path <path>  HTTP path (default: /v2)
+  --debug                log dispatch failures to stderr
+  --help                 show this help
+`;
+
+function parseArgs(argv) {
+  const options = {
+    db: process.env.MEMX_DB || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'memx', 'memory.sqlite'),
+    socketPath: undefined,
+    host: '127.0.0.1',
+    port: Number(process.env.MEMX_PORT || 39000),
+    servicePath: '/v2',
+    debug: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--help' || arg === '-h') {
+      process.stdout.write(HELP);
+      process.exit(0);
+    }
+    if (arg === '--debug') {
+      options.debug = true;
+      continue;
+    }
+    const value = argv[i + 1];
+    if (arg === '--db') {
+      if (!value) throw new Error('--db requires a path');
+      options.db = value;
+      i += 1;
+    } else if (arg === '--socket') {
+      if (!value) throw new Error('--socket requires a path');
+      options.socketPath = resolve(value);
+      i += 1;
+    } else if (arg === '--host') {
+      if (!value) throw new Error('--host requires a value');
+      options.host = value;
+      i += 1;
+    } else if (arg === '--port') {
+      if (!value) throw new Error('--port requires a number');
+      options.port = Number(value);
+      i += 1;
+    } else if (arg === '--service-path') {
+      if (!value) throw new Error('--service-path requires a path');
+      options.servicePath = value.startsWith('/') ? value : `/${value}`;
+      i += 1;
+    } else {
+      throw new Error(`unknown argument ${arg}`);
+    }
+  }
+  if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535) {
+    throw new Error('port must be an integer between 0 and 65535');
+  }
+  return options;
+}
+
+let options;
+try {
+  options = parseArgs(process.argv.slice(2));
+} catch (error) {
+  process.stderr.write(`${error.message}\n\n${HELP}`);
+  process.exit(2);
+}
+
+const db = openDatabase(options.db);
+const log = options.debug ? (...args) => process.stderr.write(`[memx-service] ${args.join(' ')}\n`) : undefined;
+const llmProvider = providerFromEnv('MEMX_LLM');
+const embeddingProvider = providerFromEnv('MEMX_EMBEDDING');
+const embeddingEnabled = process.env.MEMX_EMBEDDING_ENABLED !== '0' && Boolean(embeddingProvider);
+const embedding = embeddingEnabled ? new EmbeddingIndex({
+  db,
+  client: createModelClient(embeddingProvider),
+  batchSize: Number(process.env.MEMX_EMBEDDING_BATCH || 16),
+  intervalMs: Number(process.env.MEMX_EMBEDDING_INTERVAL_MS || 10000),
+  weight: Number(process.env.MEMX_EMBEDDING_WEIGHT || 0.75),
+  log,
+}) : null;
+const service = new MemoryService(db, { embeddingIndex: embedding });
+const compilerMode = (process.env.MEMX_LLM_MODE || (llmProvider ? 'llm' : 'off')).toLowerCase();
+const compiler = compilerMode === 'llm' && llmProvider ? new ObservationCompiler({
+  db,
+  service,
+  client: createModelClient(llmProvider),
+  batchSize: Number(process.env.MEMX_COMPILER_BATCH || 5),
+  intervalMs: Number(process.env.MEMX_COMPILER_INTERVAL_MS || 5000),
+  log,
+}) : null;
+const authToken = process.env.MEMX_AUTH_TOKEN || undefined;
+let authTokens = {};
+if (process.env.MEMX_AUTH_TOKENS) {
+  try {
+    const parsed = JSON.parse(process.env.MEMX_AUTH_TOKENS);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('must be a JSON object mapping token to user');
+    }
+    authTokens = parsed;
+  } catch (error) {
+    db.close();
+    process.stderr.write(`[memx-service] invalid MEMX_AUTH_TOKENS: ${error.message}\n`);
+    process.exit(2);
+  }
+}
+const remoteHost = !['127.0.0.1', '::1', 'localhost'].includes(options.host);
+if (!options.socketPath && remoteHost && !authToken && Object.keys(authTokens).length === 0 && process.env.MEMX_ALLOW_INSECURE_REMOTE !== '1') {
+  db.close();
+  process.stderr.write('[memx-service] refusing non-loopback host without MEMX_AUTH_TOKEN (set MEMX_ALLOW_INSECURE_REMOTE=1 to override)\n');
+  process.exit(2);
+}
+let running;
+try {
+  running = await startServer(service, {
+    socketPath: options.socketPath,
+    host: options.host,
+    port: options.port,
+    servicePath: options.servicePath,
+    authToken,
+    authTokens,
+    log,
+  });
+} catch (error) {
+  db.close();
+  process.stderr.write(`[memx-service] failed to start: ${error?.message ?? String(error)}\n`);
+  process.exit(1);
+}
+
+process.stderr.write(`[memx-service] db=${options.db} endpoint=${running.endpoint} tokenizer=chars-mixed-v1 compiler=${compilerMode} embedding=${embedding ? embedding.model : 'off'}\n`);
+if (compilerMode === 'llm' && !llmProvider) {
+  process.stderr.write('[memx-service] compiler mode is llm but MEMX_LLM_BASE_URL/MEMX_LLM_MODEL are missing; compiler disabled\n');
+}
+if (compiler) compiler.start();
+if (embedding) embedding.start();
+const shutdown = async () => {
+  compiler?.stop();
+  embedding?.stop();
+  try { await running.close(); } catch {}
+  try { db.close(); } catch {}
+  process.exit(0);
+};
+process.once('SIGINT', shutdown);
+process.once('SIGTERM', shutdown);
