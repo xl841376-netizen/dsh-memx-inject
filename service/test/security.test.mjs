@@ -6,6 +6,8 @@ import { openDatabase } from '../src/db.js';
 import { MemoryService } from '../src/service.js';
 import { CAPABILITIES, LIMITS, PROTOCOL_VERSION, RETRIEVAL_MODES, SERVICE_VERSION } from '../src/service.js';
 import { PROTOCOL_OPERATIONS } from '../src/server.js';
+import { DEFAULT_STRONG_RULES } from '../../src/v2/strong-rules.js';
+import { SECURITY_PROMPT } from '../../src/v2/security.js';
 
 const scope = { user: 'root', project: 'mod-framework' };
 
@@ -23,6 +25,11 @@ test('declaration page matches protocol constants and code references', () => {
   assert.deepEqual(declaration.service.retrievalModes, RETRIEVAL_MODES);
   assert.equal(declaration.service.limits.max_text_chars, LIMITS.max_text_chars);
   assert.deepEqual(declaration.service.operations, [...PROTOCOL_OPERATIONS]);
+  assert.deepEqual(
+    declaration.defaultStrongRules.rules.map((rule) => rule.id),
+    DEFAULT_STRONG_RULES.map((rule) => rule.id),
+  );
+  for (const rule of DEFAULT_STRONG_RULES) assert.match(SECURITY_PROMPT, new RegExp(rule.id.replace('.', '\\.')));
   for (const ref of declaration.codeReferences) {
     assert.equal(fs.existsSync(fileURLToPath(new URL(`../../${ref}`, import.meta.url))), true, ref);
   }
