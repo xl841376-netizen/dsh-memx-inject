@@ -4,4 +4,5 @@
 - insert:
     - id: memx-inject
       name: dsh-memx-inject
-      config: {}
+      config:
+        serviceUrl: http://127.0.0.1:39000/v2
