@@ -8,6 +8,7 @@ const OPS = new Set([
   'retrieve', 'observe', 'guard', 'feedback', 'health', 'forget',
   'history', 'export', 'review', 'search', 'read', 'remember', 'restore',
 ]);
+export const PROTOCOL_OPERATIONS = Object.freeze([...OPS]);
 
 function authorize(req, auth) {
   if (!auth.authToken && auth.authTokens.size === 0) return { ok: true };

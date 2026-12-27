@@ -4,6 +4,8 @@
 
 JSON Schema 位于 [./schema.json](./schema.json)。本文件描述线上报文、操作语义和兼容规则；字段策略以 REQUIREMENTS 为准。算法边界（确定性算法、embedding、离线 LLM）见 REQUIREMENTS 第 22 节；本协议不强制具体算法。
 
+安全边界、不可信数据规则、强关联限制和声明页面约定见 [DECLARATION.md](./DECLARATION.md) 与机器可读的 [declaration.json](./declaration.json)。
+
 ## 1. 约定
 
 - 传输：本地 Unix socket / HTTP / 长期 stdio 上的 UTF-8 JSON；一次请求一个响应，不做批量流水线；

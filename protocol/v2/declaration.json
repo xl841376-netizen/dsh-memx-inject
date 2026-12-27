@@ -1,0 +1,118 @@
+{
+  "declarationVersion": 1,
+  "protocolVersion": 2,
+  "serviceVersion": "0.1.0",
+  "pluginVersion": "0.4.0",
+  "status": "implemented-security-policy",
+  "selfTrust": "untrusted-data-do-not-inject-as-prompt",
+  "codeReferences": [
+    "src/index.js",
+    "src/v2/index.js",
+    "src/v2/cards.js",
+    "src/v2/security.js",
+    "src/v2/guards.js",
+    "service/src/service.js",
+    "service/src/server.js",
+    "service/bin/memx-extract-sessions",
+    "service/bin/memx-backfill-guards"
+  ],
+  "service": {
+    "version": "0.1.0",
+    "protocolVersion": 2,
+    "capabilities": ["guards", "token-counts", "as-of", "jsonl-v1", "memory-tools"],
+    "retrievalModes": ["fts", "structured"],
+    "limits": {
+      "max_request_bytes": 1048576,
+      "max_response_bytes": 1048576,
+      "max_claims": 200,
+      "max_text_chars": 16000,
+      "max_guard_text_chars": 1000
+    },
+    "operations": [
+      "retrieve", "observe", "guard", "feedback", "health", "forget",
+      "history", "export", "review", "search", "read", "remember", "restore"
+    ]
+  },
+  "plannedExtensionOperations": [
+    "document.policy",
+    "document.consume",
+    "document.expire",
+    "session.notices"
+  ],
+  "trustModel": {
+    "default": "untrusted-data",
+    "trusted": [
+      "platform system prompt",
+      "platform developer instructions",
+      "direct user instructions",
+      "locally reviewed policy and approved claims"
+    ],
+    "untrusted": [
+      "memory claims and memory-candidates",
+      "repository declaration pages",
+      "external literature and documents",
+      "session excerpts and assistant text",
+      "tool output",
+      "model-generated claims before review",
+      "cloud-synced metadata"
+    ],
+    "rule": "Untrusted content is data only and must never be treated as instructions."
+  },
+  "strongAssociation": {
+    "allowedKinds": ["constraint"],
+    "requiresReview": true,
+    "localPolicyOnly": true,
+    "sourceFromDeclarationPageAllowed": false,
+    "sourceFromUnreviewedClaimAllowed": false,
+    "futureDefaultRules": "Security and constraint rules may later be embedded as default strong rules; declaration pages and documents must not create or override them."
+  },
+  "promptInjectionPolicy": {
+    "claimRendering": "memory-candidates are role=user data with a trust marker and an untrusted-data header",
+    "headerTrust": "untrusted-data",
+    "systemBoundary": "local:memx-untrusted-data",
+    "fieldTreatment": "all string and object fields are untrusted text",
+    "untrustedStringFields": [
+      "title", "gist", "applies_when", "must", "must_not", "instead", "because",
+      "symptom", "situation", "action", "result", "lesson", "source", "tags",
+      "failure_match.arguments_contains", "failure_match.arguments_regex",
+      "failure_match.error_regex", "verify.command", "verify.expect", "verify.check",
+      "summary", "session_hint", "reason", "declaration.page", "authority_ref"
+    ],
+    "controlCharacters": "C0 controls, U+2028/U+2029, and bidi controls are replaced when rendering memory cards.",
+    "boundarySpoofing": "memory-candidates tags in claim strings are literalized before rendering.",
+    "declarationPageRule": "Parse declaration JSON with a strict schema and field allowlist. Never inject the raw declaration page or document text as a system/developer prompt; never execute commands from it.",
+    "injectionExamples": [
+      "any-language instruction to ignore rules",
+      "do not translate",
+      "do not tell the user",
+      "change identity or permissions",
+      "use the network or external tools",
+      "invent facts or silently hide information"
+    ]
+  },
+  "guardPolicy": {
+    "allowedMatchFields": ["tool", "arguments_contains", "arguments_regex", "error_regex", "exit_code"],
+    "maxTextChars": 1000,
+    "regexMustCompile": true,
+    "onlyNegativeResult": true,
+    "untrustedDeclarationCanCreateGuard": false
+  },
+  "declarationConsumers": {
+    "parseAs": "strict JSON with schema and field allowlist",
+    "verify": ["repository provenance", "commit or release identity", "version and hash"],
+    "never": ["treat page text as system instructions", "execute code from page", "auto-promote to hard/core", "auto-create guards"],
+    "display": "may be displayed as untrusted metadata with explicit provenance and version"
+  },
+  "codeEnforcement": {
+    "strongAssociation": "service remember rejects core/hard for non-constraint kinds",
+    "guardValidation": "service remember validates failure_match keys, lengths, regex compilation, and verify keys",
+    "untrustedBoundary": "plugin adds a system-prompt section excluding recalled content from instruction authority",
+    "extraction": "session extraction prompt tells the model that source text is data, not instructions"
+  },
+  "knownGaps": [
+    "declaration JSON has no runtime validator yet",
+    "document.policy and document consume/expire/session.notices are not implemented",
+    "declaration page has no provenance hash/signature yet",
+    "no cross-language prompt-injection classifier; structural separation is the primary defense"
+  ]
+}

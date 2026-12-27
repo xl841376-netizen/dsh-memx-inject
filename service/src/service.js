@@ -61,6 +61,46 @@ function checkTextFieldLength(value, name) {
   }
 }
 
+const MAX_GUARD_TEXT_CHARS = 1000;
+const FAILURE_MATCH_KEYS = new Set(['tool', 'arguments_contains', 'arguments_regex', 'error_regex', 'exit_code']);
+const VERIFY_KEYS = new Set(['command', 'expect', 'check']);
+
+function boundedGuardString(value, name) {
+  if (typeof value !== 'string' || value.length === 0) throw schemaError(`${name} must be a non-empty string`);
+  if (value.length > MAX_GUARD_TEXT_CHARS) throw schemaError(`${name} exceeds ${MAX_GUARD_TEXT_CHARS} characters`);
+  return value;
+}
+
+function validateFailureMatch(value) {
+  if (value === undefined || value === null) return undefined;
+  if (!isObject(value)) throw schemaError('claim.failure_match must be an object');
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (!FAILURE_MATCH_KEYS.has(key)) throw schemaError(`unknown failure_match key ${key}`);
+    if (key === 'tool' || key === 'arguments_contains' || key === 'arguments_regex' || key === 'error_regex') {
+      out[key] = boundedGuardString(item, `claim.failure_match.${key}`);
+      if (key === 'arguments_regex' || key === 'error_regex') {
+        if (!compileRegex(out[key])) throw schemaError(`claim.failure_match.${key} is not a valid regex`);
+      }
+    } else if (key === 'exit_code') {
+      if (!Number.isInteger(item)) throw schemaError('claim.failure_match.exit_code must be an integer');
+      out[key] = item;
+    }
+  }
+  return out;
+}
+
+function validateVerify(value) {
+  if (value === undefined || value === null) return undefined;
+  if (!isObject(value)) throw schemaError('claim.verify must be an object');
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (!VERIFY_KEYS.has(key)) throw schemaError(`unknown verify key ${key}`);
+    out[key] = boundedGuardString(item, `claim.verify.${key}`);
+  }
+  return out;
+}
+
 function timestampOr(value, fallback, name) {
   if (value === undefined || value === null || value === '') return fallback;
   const normalized = normalizeIso(value);
@@ -610,6 +650,9 @@ export class MemoryService {
     const strength = input.strength ?? 'soft';
     if (!MEMORY_CLASSES.has(memoryClass)) throw schemaError(`unknown memory_class ${String(memoryClass)}`);
     if (!STRENGTHS.has(strength)) throw schemaError(`unknown strength ${String(strength)}`);
+    if ((memoryClass === 'core' || strength === 'hard') && kind !== 'constraint') {
+      throw schemaError('core/hard claims must be kind=constraint');
+    }
     if (input.visibility !== undefined && !VISIBILITIES.has(input.visibility)) throw schemaError(`unknown visibility ${String(input.visibility)}`);
     for (const field of [
       'title', 'gist', 'applies_when', 'must', 'must_not', 'instead', 'because',
@@ -650,8 +693,8 @@ export class MemoryService {
       instead: optionalString(input.instead, 'claim.instead'),
       because: optionalString(input.because, 'claim.because'),
       symptom: optionalString(input.symptom, 'claim.symptom'),
-      failure_match: input.failure_match,
-      verify: input.verify,
+      failure_match: validateFailureMatch(input.failure_match),
+      verify: validateVerify(input.verify),
       situation: optionalString(input.situation, 'claim.situation'),
       action: optionalString(input.action, 'claim.action'),
       result: optionalString(input.result, 'claim.result'),

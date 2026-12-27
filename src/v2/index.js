@@ -5,6 +5,7 @@ import { selectClaims, renderBlock, headerTokenReserve } from './cards.js';
 import { createObserver } from './observe.js';
 import { findGuard, guardDecision, prepareGuards } from './guards.js';
 import { registerMemoryCommand } from './command.js';
+import { MEMORY_TRUST, SECURITY_PROMPT } from './security.js';
 
 const MAX_TRACKED_SESSIONS = 200;
 
@@ -209,6 +210,7 @@ export function applyV2(ctx, config = {}) {
             summary: `memx: ${selection.selected.length} claims`,
             ids: softIds,
             protocol: 2,
+            trust: MEMORY_TRUST,
           },
         };
 
@@ -235,6 +237,19 @@ export function applyV2(ctx, config = {}) {
       try { offToolResult?.(); } catch {}
     };
   }, 'memx-inject v2 lifecycle');
+
+  ctx.effect(() => {
+    if (!enabled || !ctx.systemPrompt?.section) return undefined;
+    const section = ctx.systemPrompt.section({
+      name: 'local:memx-untrusted-data',
+      order: 10150,
+      interpolate: false,
+      text: SECURITY_PROMPT,
+      replacement: 'The memx untrusted-data boundary has changed.',
+      retirement: 'The memx untrusted-data boundary no longer applies.',
+    });
+    return typeof section === 'function' ? section : undefined;
+  }, 'memx-inject untrusted-data boundary');
 
   registerMemoryCommand(ctx, {
     serviceUrl,

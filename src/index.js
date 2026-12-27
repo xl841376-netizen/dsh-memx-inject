@@ -8,7 +8,7 @@
 import { applyV2 } from './v2/index.js';
 
 export const name = 'memx-inject';
-export const inject = ['agentLoop'];
+export const inject = ['agentLoop', 'systemPrompt'];
 
 export function apply(ctx, config = {}) {
   applyV2(ctx, config);
