@@ -23,7 +23,6 @@ const REVIEW_STATUSES = new Set(['unreviewed', 'approved', 'rejected']);
 const FEEDBACK_OUTCOMES = new Set(['used', 'ignored', 'misapplied', 'verified', 'refuted']);
 const EVENT_TYPES = new Set(['tool_failure', 'tool_success', 'user_correction', 'verification', 'feedback', 'imported', 'other']);
 const REVIEW_ACTIONS = new Set(['approve', 'reject', 'needs_changes']);
-const HAN_RUN_RE = /[\p{Script=Han}]{2,}|[A-Za-z0-9_./-]{3,}/gu;
 
 export class ServiceError extends Error {
   constructor(code, message, options = {}) {
@@ -134,41 +133,77 @@ function normalizeScope(value) {
   return { scope, json: canonicalJson(scope) };
 }
 
-function contextText(context) {
+// 推送检索以最新用户输入为主，避免把上一轮助手回复或工具输出里的领域词当成当前意图自我循环。
+function retrieveQueryText(context) {
   if (!isObject(context) || !isObject(context.recent)) return '';
   const recent = context.recent;
-  const parts = [];
-  for (const item of Array.isArray(recent.users) ? recent.users : []) {
-    if (typeof item?.text === 'string') parts.push(item.text);
+  const users = (Array.isArray(recent.users) ? recent.users : [])
+    .map((item) => (typeof item?.text === 'string' ? item.text.trim() : ''))
+    .filter(Boolean);
+  const latest = users.at(-1) ?? '';
+  const earlier = users.length > 1 ? users[users.length - 2] : '';
+  const toolHints = [];
+  for (const tool of (Array.isArray(recent.tools) ? recent.tools : []).slice(-4)) {
+    const args = typeof tool?.arguments_excerpt === 'string' ? tool.arguments_excerpt : '';
+    for (const match of args.matchAll(/(?:[A-Za-z0-9_.-]+\/)+([A-Za-z0-9_.-]{3,})/g)) {
+      toolHints.push(match[1]);
+      if (toolHints.length >= 8) break;
+    }
+    if (toolHints.length >= 8) break;
   }
-  if (typeof recent.assistant?.text === 'string') parts.push(recent.assistant.text);
-  for (const tool of Array.isArray(recent.tools) ? recent.tools : []) {
-    if (typeof tool?.name === 'string') parts.push(tool.name);
-    if (typeof tool?.arguments_excerpt === 'string') parts.push(tool.arguments_excerpt);
-    if (typeof tool?.error === 'string') parts.push(tool.error);
-    if (typeof tool?.result_excerpt === 'string') parts.push(tool.result_excerpt);
-  }
-  for (const value of Array.isArray(recent.errors) ? recent.errors : []) {
-    if (typeof value === 'string') parts.push(value);
-  }
-  for (const value of Array.isArray(recent.paths) ? recent.paths : []) {
-    if (typeof value === 'string') parts.push(value);
-  }
-  for (const value of Array.isArray(recent.symbols) ? recent.symbols : []) {
-    if (typeof value === 'string') parts.push(value);
-  }
-  return parts.join('\n').slice(0, 8000);
+  return [
+    latest.slice(0, 2000),
+    earlier ? `\n${earlier.slice(0, 400)}` : '',
+    toolHints.length > 0 ? `\n${[...new Set(toolHints)].join(' ')}` : '',
+  ].join('');
 }
+
+const STOP_TOKENS = new Set([
+  'the', 'and', 'for', 'are', 'was', 'were', 'with', 'that', 'this', 'from', 'have', 'has', 'had',
+  'not', 'but', 'you', 'your', 'can', 'could', 'should', 'would', 'will', 'what', 'when', 'how', 'why',
+  'all', 'any', 'into', 'out', 'use', 'used', 'using', 'run', 'test', 'file', 'files', 'path', 'line',
+  'lines', 'command', 'output', 'check', 'make', 'need', 'want', 'just', 'like', 'some', 'then', 'than',
+  'them', 'they', 'their', 'there', 'here', 'about', 'after', 'before', 'only', 'also', 'more', 'most',
+  'other', 'such', 'very', 'been', 'being', 'done', 'get', 'set', 'new', 'now', 'yes', 'true', 'false',
+  'none', 'null', 'json', 'bash', 'root', 'user', 'claim', 'system', 'service',
+  '什么', '怎么', '如何', '哪些', '哪个', '这个', '那个', '一下', '还是', '就是', '是不是',
+]);
+
+const HAN_STOP_CHARS = new Set(
+  Array.from('的了是在我有和就不都而及与或个也你他她它们这那哪吗呢吧啊呀把被让给向对于从将会能要可所因如但并且很太更最还又再才只'),
+);
 
 function keywordTokens(text) {
   const tokens = [];
   const seen = new Set();
-  for (const match of String(text ?? '').matchAll(HAN_RUN_RE)) {
-    const token = match[0].slice(0, 24).toLowerCase();
-    if (token.length < 2 || seen.has(token)) continue;
+  const push = (raw) => {
+    const token = String(raw ?? '').toLowerCase();
+    if (token.length < 2 || token.length > 32 || seen.has(token) || STOP_TOKENS.has(token)) return;
     seen.add(token);
     tokens.push(token);
-    if (tokens.length >= 32) break;
+  };
+  const source = String(text ?? '').toLowerCase();
+  for (const match of source.matchAll(/[\p{Script=Han}]+|[a-z0-9_][a-z0-9_./-]{1,}/gu)) {
+    const part = match[0];
+    if (part.codePointAt(0) > 0x2e80 && !/^[a-z0-9]/.test(part)) {
+      if (part.length === 1) continue;
+      if (part.length === 2) {
+        if (!HAN_STOP_CHARS.has(part[0]) && !HAN_STOP_CHARS.has(part[1])) push(part);
+      } else {
+        for (let i = 0; i < part.length - 1; i += 1) {
+          const gram = part.slice(i, i + 2);
+          if (!HAN_STOP_CHARS.has(gram[0]) && !HAN_STOP_CHARS.has(gram[1])) push(gram);
+        }
+      }
+    } else {
+      if (part.length >= 3) push(part);
+      if (/[-_./]/.test(part)) {
+        for (const sub of part.split(/[-_./]+/)) {
+          if (sub.length >= 3) push(sub);
+        }
+      }
+    }
+    if (tokens.length >= 64) break;
   }
   return tokens;
 }
@@ -179,35 +214,30 @@ function ftsQuery(text) {
   return tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(' OR ');
 }
 
-function keywordHits(claim, tokens) {
-  if (tokens.length === 0) return 0;
-  const haystack = [
-    claim.title, claim.gist, claim.applies_when, claim.must, claim.must_not,
+function claimTextFields(claim) {
+  return [
+    claim.gist, claim.applies_when, claim.must, claim.must_not,
     claim.instead, claim.because, claim.symptom, claim.situation, claim.action,
     claim.result, claim.lesson, claim.fact_key,
-  ].filter((value) => typeof value === 'string').join(' ').toLowerCase();
-  if (haystack.length === 0) return 0;
-  let hits = 0;
+  ].filter((value) => typeof value === 'string');
+}
+
+function keywordBreakdown(claim, tokens) {
+  const title = String(claim.title ?? '').toLowerCase();
+  const body = claimTextFields(claim).join(' ').toLowerCase();
+  let titleHits = 0;
+  let bodyHits = 0;
   for (const token of tokens) {
-    if (haystack.includes(token)) hits += 1;
+    if (title.includes(token)) titleHits += 1;
+    else if (body.includes(token)) bodyHits += 1;
   }
-  return hits;
+  return { titleHits, bodyHits };
 }
 
 function priorityBonus(claim) {
   if (claim.memory_class === 'core') return 100;
   if (claim.strength === 'hard') return 50;
   return 0;
-}
-
-function retrievalPriority(claim) {
-  if (claim.memory_class === 'core') return 7;
-  if (claim.strength === 'hard') return 6;
-  if (claim.kind === 'negative_result') return 5;
-  if (claim.kind === 'constraint') return 4;
-  if (claim.kind === 'procedure') return 3;
-  if (claim.kind === 'episodic') return 2;
-  return 1;
 }
 
 function compileRegex(pattern) {
@@ -223,6 +253,10 @@ function structuredMatch(claim, context) {
   const match = claim.failure_match;
   if (!isObject(match)) return false;
   if (match.exit_code !== undefined) return false;
+  // 仅有工具名不足以证明当前上下文命中这条失败经验，必须有参数或错误特征条件。
+  if (typeof match.arguments_contains !== 'string'
+    && typeof match.arguments_regex !== 'string'
+    && typeof match.error_regex !== 'string') return false;
   const recent = isObject(context?.recent) ? context.recent : {};
   const tools = Array.isArray(recent.tools) ? recent.tools : [];
   const errors = Array.isArray(recent.errors) ? recent.errors : [];
@@ -248,6 +282,7 @@ function matchesToolGuard(match, toolName, argsText) {
   if (!isObject(match) || typeof match.tool !== 'string') return false;
   if (match.tool !== toolName) return false;
   if (match.exit_code !== undefined || match.error_regex !== undefined) return false;
+  if (typeof match.arguments_contains !== 'string' && typeof match.arguments_regex !== 'string') return false;
   if (typeof match.arguments_contains === 'string' && !argsText.includes(match.arguments_contains)) return false;
   if (typeof match.arguments_regex === 'string') {
     const pattern = compileRegex(match.arguments_regex);
@@ -327,6 +362,8 @@ function claimCard(claim) {
 function guardFromClaim(claim) {
   if (!claim || claim.kind !== 'negative_result' || !isObject(claim.failure_match)) return null;
   if (typeof claim.failure_match.tool !== 'string') return null;
+  if (typeof claim.failure_match.arguments_contains !== 'string'
+    && typeof claim.failure_match.arguments_regex !== 'string') return null;
   const guard = {
     claim_id: claim.id,
     match: claim.failure_match,
@@ -445,6 +482,7 @@ export class MemoryService {
   rankClaims(claims, options = {}) {
     const text = options.text ?? '';
     const tokens = keywordTokens(text);
+    const strict = options.strict !== false;
     const fts = options.fts instanceof Map ? options.fts : new Map();
     const vectors = options.vectors instanceof Map ? options.vectors : new Map();
     const ranked = [];
@@ -453,29 +491,39 @@ export class MemoryService {
       const reasons = [];
       const bm = fts.get(claim.id);
       if (bm !== undefined) {
-        score += Math.max(0, -bm) * 100;
-        reasons.push('fts');
+        score += Math.max(0, -bm) * 40;
       }
       const vector = vectors.get(claim.id);
-      if (typeof vector === 'number' && Number.isFinite(vector)) {
+      const vectorHit = typeof vector === 'number' && Number.isFinite(vector) && vector >= 0.35;
+      if (vectorHit) {
         score += Math.max(0, vector) * 500 * (this.embeddingIndex?.weight ?? 0.75);
         reasons.push('vector');
       }
-      const hits = keywordHits(claim, tokens);
-      if (hits > 0) {
-        score += hits * 20;
-        reasons.push(`keywords:${hits}`);
+      const { titleHits, bodyHits } = keywordBreakdown(claim, tokens);
+      if (titleHits > 0) {
+        score += titleHits * 80;
+        reasons.push(`title:${titleHits}`);
       }
-      if (structuredMatch(claim, options.context)) {
+      if (bodyHits > 0) {
+        score += bodyHits * 15;
+        reasons.push(`body:${bodyHits}`);
+      }
+      const structured = options.context ? structuredMatch(claim, options.context) : false;
+      if (structured) {
         score += 800;
         reasons.push('structured');
       }
-      if (typeof claim.use_count === 'number') score += Math.min(claim.use_count, 20) * 2;
+      // 弱命中（仅 FTS 单词、孤立的一个泛词标题命中）不算相关依据；主动 search 保持宽松。
+      const relevant = structured || vectorHit
+        || (strict
+          ? (titleHits >= 2 || bodyHits >= 2 || (titleHits >= 1 && bodyHits >= 1))
+          : (titleHits >= 1 || bodyHits >= 1));
+      if (relevant && typeof claim.use_count === 'number') score += Math.min(claim.use_count, 20) * 2;
       ranked.push({
         ...claim,
         tokens: claimCardTokens(claim),
         score: Math.round(score * 100) / 100,
-        ...(reasons.length > 0 ? { match_reason: reasons.join(',') } : {}),
+        ...(relevant && reasons.length > 0 ? { match_reason: reasons.join(',') } : {}),
       });
     }
     ranked.sort((a, b) => {
@@ -496,16 +544,18 @@ export class MemoryService {
     const asOf = timestampOr(context.as_of, nowIso(), 'context.as_of');
     const k = Math.min(200, Math.max(1, Number.isInteger(request.k) ? request.k : 10));
     const exclude = isObject(request.exclude) ? request.exclude : {};
-    const text = contextText(context);
+    const text = retrieveQueryText(context);
     const options = { scopeJson: scope.json, asOf, exclude };
     const claims = this.activeRows({ ...options, limit: 5000 });
     const fts = this.ftsRanks(text, { ...options, limit: 500 });
     const vectors = this.embeddingIndex ? await this.embeddingIndex.queryScores(claims, text) : new Map();
     const ranked = this.rankClaims(claims, { text, context, fts, vectors })
-      .filter((claim) => (typeof claim.match_reason === 'string' && claim.match_reason.length > 0) || claim.memory_class === 'core' || claim.strength === 'hard');
+      .filter((claim) => (typeof claim.match_reason === 'string' && claim.match_reason.length > 0)
+        || claim.memory_class === 'core' || claim.strength === 'hard');
     ranked.sort((a, b) => {
-      const priority = retrievalPriority(b) - retrievalPriority(a);
-      if (priority !== 0) return priority;
+      const aStrong = a.memory_class === 'core' || a.strength === 'hard' ? 1 : 0;
+      const bStrong = b.memory_class === 'core' || b.strength === 'hard' ? 1 : 0;
+      if (bStrong !== aStrong) return bStrong - aStrong;
       if (b.score !== a.score) return b.score - a.score;
       const at = String(a.observed_at ?? '');
       const bt = String(b.observed_at ?? '');
@@ -805,7 +855,7 @@ export class MemoryService {
     const claims = this.activeRows({ ...options, limit: 5000 });
     const fts = this.ftsRanks(queryText, { ...options, limit: 500 });
     const vectors = this.embeddingIndex ? await this.embeddingIndex.queryScores(claims, queryText) : new Map();
-    const ranked = this.rankClaims(claims, { text: queryText, fts, vectors })
+    const ranked = this.rankClaims(claims, { text: queryText, fts, vectors, strict: false })
       .filter((claim) => typeof claim.match_reason === 'string' && claim.match_reason.length > 0);
     return { claims: ranked.slice(0, k) };
   }

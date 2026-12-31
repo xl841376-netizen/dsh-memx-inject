@@ -78,6 +78,40 @@ test('retrieve returns contextual matches instead of unrelated soft facts', asyn
   assert.equal(result.claims[0].id, matching.claim_id);
 });
 
+test('retrieve stays quiet on off-topic queries and single generic title words', async (t) => {
+  const { service } = fixture(t);
+  service.remember({
+    requested_by: 'user',
+    claim: { fact_key: 'zygisk.inject', kind: 'fact', title: 'Zygisk 注入时机与重载', scope },
+  });
+  service.remember({
+    requested_by: 'user',
+    claim: { fact_key: 'ci.limit', kind: 'fact', title: '云端工作流限制与 Release 副作用', scope },
+  });
+  const battery = service.remember({
+    requested_by: 'user',
+    claim: { fact_key: 'battery.calc', kind: 'fact', title: '电池容量计算与充电参数分层', scope },
+  });
+
+  const cooking = await service.retrieve({
+    context: { scope, recent: { users: [{ text: '今晚红烧肉放多少冰糖' }] } },
+    k: 10,
+  });
+  assert.equal(cooking.claims.length, 0);
+
+  const genericInject = await service.retrieve({
+    context: { scope, recent: { users: [{ text: '动态注入是根据缓存判断的吗' }] } },
+    k: 10,
+  });
+  assert.equal(genericInject.claims.some((c) => c.id !== battery.claim_id), false);
+
+  const charge = await service.retrieve({
+    context: { scope, recent: { users: [{ text: '电池充电电流限制怎么设置' }] } },
+    k: 10,
+  });
+  assert.equal(charge.claims[0]?.id, battery.claim_id);
+});
+
 test('remember rejects text over max_text_chars', (t) => {
   const { service } = fixture(t);
   assert.throws(() => service.remember({
