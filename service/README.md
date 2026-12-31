@@ -31,7 +31,7 @@ node service/bin/memx-service \
 - SQLite（WAL、`foreign_keys`、`busy_timeout`）；
 - claims/evidence/observe/feedback/audit/tombstone 表；
 - FTS5（trigram）全文检索和 scope 子集过滤；
-- `retrieve`：按 `hard`/`core`、结构化失败匹配、FTS、关键词和可选向量排序；生成 guards；
+- `retrieve`：以最新用户输入为主做 FTS + 中文二字滑窗关键词 + 向量语义混合检索，按相关度分数排序；`core/hard` 是否强推由动态强推裁判决定（未启用裁判时才固定带上 `core/hard`）；同时生成 guards；
 - `observe`：按 `event_id` 幂等保存；
 - `remember`：事务内版本化；用户写入的 active 自动替代旧 active，agent/LLM 写入进入待审核状态；
 - `forget`：soft tombstone / hard delete，保留 `forgotten_claims` 记录；`restore` 可恢复 soft forgotten claim；
@@ -42,6 +42,42 @@ node service/bin/memx-service \
 - schema v2，新增 `claim_vectors`；旧 v1 数据库在启动时按增量表迁移。
 
 多用户当前是 `MEMX_AUTH_TOKENS` 的 token→user 映射加 `scope.user` 校验；细粒度权限策略尚未实现。本地 embedding/LLM 只对接 OpenAI-compatible 端点，不负责托管模型进程。
+
+## 检索、语义向量与强推技术摘要（2026-12-31）
+
+### 检索相关性（`service/src/service.js`）
+
+- 关键词查询文本 `retrieveQueryText`：以最新用户输入为主，加上一条用户消息片段（前 400 字）和最近 4 个工具参数中的文件名，不拼接助手上一轮长回复或工具输出正文，避免旧话题自我循环；
+- 中文按去停用字后的二字滑窗分词，英文按 ≥3 字符词及分隔符拆分，并过滤 `bash`/`root`/`service` 等通用停用词；`fact_key` 不计入标题命中；
+- `retrieve` 的 `strict` 门槛：需结构化参数/错误特征匹配、或向量相似度过线、或标题命中 ≥2 词、正文命中 ≥2 词、标题+正文各 ≥1 词；`search` 用 `strict: false` 保持宽松；
+- soft 记忆之间按相关分排序，不再按 `negative_result` 等类型优先级压过相关事实。
+
+### 本地向量语义服务
+
+- 独立 systemd 服务 `memx-embed.service`：`http://127.0.0.1:39001/v1/embeddings`（OpenAI 兼容）；
+- 脚本 `/opt/memx-embed/server.py`，Python 环境 `/opt/memx-embed-venv-clean`（干净 venv，官方 `onnxruntime` + `numpy`，不要用 `--system-site-packages` 或 PyPI 上的非官方 `tokenizers 1.0.1`）；
+- 模型 `paraphrase-multilingual-MiniLM-L12-v2`（int8 ONNX，384 维）：文件位于 `/var/lib/memx-embed/{model.onnx,tokenizer.json}`；分词直接读 `tokenizer.json` 的 Unigram 词表做 Viterbi 分词（`<s>`=0、`</s>`=2、`<unk>`=3，Metaspace 前缀 `▁`），输出做 mask mean pooling 后 L2 归一化；
+- 接入方式：`/etc/systemd/system/memx-service.service.d/embedding.conf` 设置 `MEMX_EMBEDDING_BASE_URL=http://127.0.0.1:39001/v1`、`MEMX_EMBEDDING_MODEL=paraphrase-multilingual-MiniLM-L12-v2`；
+- 向量编码文本 `embeddingText` 只用自然语言字段（`title` 重复一次加权，加 `gist/applies_when/must/must_not/instead/because/symptom`），不编码 JSON 键名与 scope 元数据；查询向量 `vectorQueryText` 只用最新用户输入；
+- 向量相关门槛：`maxVector` 需达到 `MEMX_EMBEDDING_MIN_SCORE`（默认 `0.34`），入选项需 ≥ `max(embeddingFloor=0.36, maxVector - relativeGap=0.12)`；向量索引存于 `claim_vectors` 表。
+
+### 动态强推（`service/src/strong-push.js`）
+
+- 启用时（`MEMX_STRONG_PUSH_ENABLED != 0`）替代 `core/hard` 每步无条件注入；
+- `StrongPushManager` 按会话累计 `retrieve` 次数作为 step 计数：首次判断一次，之后每 `MEMX_STRONG_PUSH_STEP_INTERVAL`（默认 `8`）且距离上次判断超过 `MEMX_STRONG_PUSH_MIN_INTERVAL_MS`（默认 `20000`）触发一次；
+- 裁判模型默认 `http://127.0.0.1:3425/v1` 的 `group/auto-pool`（Magpie 网关，本机免密），`maxTokens=2000`（预留 reasoning tokens），只从 `kind=constraint` 候选（最多 60 条）中选出最多 `MEMX_STRONG_PUSH_MAX_ITEMS`（默认 `3`）个 ID，也可返回空数组；
+- 异步判断不阻塞 `retrieve`，结果存入 `state.pending` 在下一次 `retrieve` 一次性消费，不每步重复。
+
+### 使用记录
+
+- 服务端表 `retrieval_log`：记录每次 `retrieve` 返回的候选 ID、core/hard/soft 数、guard 数、耗时与截断标记；
+- 插件侧 `usageLog`（默认 `~/.dsh/memx/push.jsonl`，插件代码需重启 `dsh-web` 后才加载）：记录实际注入项、空结果、检索异常和 guard 拦截；
+- 统计命令：`service/bin/memx-usage-stats [--since <iso>] [--limit <n>]`。
+
+### 生效路径
+
+- 修改 `service/` 代码或配置后只需 `systemctl restart memx-service.service`，不影响 DSH Web 当前会话；
+- 修改插件侧 `src/v2/` 代码需重启 `dsh-web.service` 才生效（会中断当前 Web 会话，须先确认）。
 
 ## 归档会话提取
 
@@ -58,6 +94,8 @@ node service/bin/memx-extract-sessions \
 ```
 
 模型由 `MEMX_LLM_*` 指定（与 LLM compiler 使用同一套 OpenAI-compatible 配置）。提取出的 claims 使用 `scope={user:...}`、`requested_by=agent` 写入，并自动执行 `review approve`；原始模型输出可选保存到 `--out` 目录。命令会输出会话数、片段数、模型调用数、claim 数、耗时和吞吐量。
+
+当前边界：输入只来自会话文本，不读取工作区文件内容（文件仅以对话中的路径字符串出现），也不结合 git diff 做价值判断；落库即自动 approve。若用于动态识别文件/会话是否值得记忆，需另加文件变更输入、证据引用校验和候选审核门槛。
 
 自动模式按最后一次消息时间筛选“冷会话”，默认要求至少 7 天没有新消息：
 
