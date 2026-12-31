@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { apply } from '../src/index.js';
 
 function load(config) {
@@ -9,7 +12,7 @@ function load(config) {
     effect(fn) { fn(); },
     on(_event, cb) { handler = cb; return () => {}; },
   };
-  apply(ctx, config);
+  apply(ctx, { usageLog: false, ...config });
   return handler;
 }
 
@@ -339,4 +342,54 @@ test('v2 does not inject when the service returns no claims', async (t) => {
   const handler = load({ mode: 'v2', serviceUrl: service.url });
   const decision = await run(handler, payloadFor(session));
   assert.equal(injected(decision).length, 0);
+});
+
+test('v2 writes push usage log for injections, empty results, and guard blocks', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'memx-push-log-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const logPath = path.join(dir, 'push.jsonl');
+  const session = sessionOf([userEvent(0, 'u0', '开始')]);
+  const guard = {
+    claim_id: 'claim_guard', decision: 'deny', reason: 'blocked for test',
+    match: { tool: 'bash', arguments_contains: 'danger' },
+  };
+  let calls = 0;
+  const service = await startService(t, (body) => {
+    calls += 1;
+    if (calls === 1) return responseFor(body, [claim()], { guards: [guard] });
+    if (calls === 2) return responseFor(body, []);
+    return responseFor(body, [claim({ id: 'claim_next', fact_key: 'next.fact' })]);
+  });
+  const handlers = { preExecute: null, preStep: null };
+  const ctx = {
+    effect(fn) { fn(); },
+    on(event, cb) {
+      if (event === 'agent/pre-step') handlers.preStep = cb;
+      if (event === 'tools/pre-execute') handlers.preExecute = cb;
+      return () => {};
+    },
+  };
+  apply(ctx, { serviceUrl: service.url, usageLog: logPath, observe: false });
+
+  const first = await run(handlers.preStep, payloadFor(session, { step: 1 }));
+  assert.equal(injected(first).length, 1);
+  const blocked = await handlers.preExecute(
+    { name: 'bash', arguments: { command: 'danger --now' }, agent: { session } },
+    async () => ({ allowed: true }),
+  );
+  assert.equal(blocked.kind, 'deny');
+
+  await run(handlers.preStep, payloadFor(session, { step: 2 }));
+  await run(handlers.preStep, payloadFor(session, { step: 3 }));
+
+  const rows = fs.readFileSync(logPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const retrieves = rows.filter((row) => row.type === 'retrieve');
+  const guards = rows.filter((row) => row.type === 'guard_block');
+  assert.equal(retrieves.length, 3);
+  assert.deepEqual(retrieves[0].selected_claim_ids, ['claim_soft']);
+  assert.equal(retrieves[0].injected, true);
+  assert.equal(retrieves[1].injected, false);
+  assert.equal(retrieves[2].injected, true);
+  assert.equal(guards.length, 1);
+  assert.equal(guards[0].claim_id, 'claim_guard');
 });

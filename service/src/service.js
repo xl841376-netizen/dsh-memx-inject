@@ -523,6 +523,25 @@ export class MemoryService {
       if (guards.length >= 50) break;
     }
     const totalTokens = selected.reduce((sum, claim) => sum + claim.tokens, 0);
+    try {
+      const coreCount = selected.filter((claim) => claim.memory_class === 'core').length;
+      const hardCount = selected.filter((claim) => claim.strength === 'hard').length;
+      const softCount = selected.filter((claim) => claim.memory_class !== 'core' && claim.strength !== 'hard').length;
+      this.db.prepare(`
+        INSERT INTO retrieval_log
+          (id, at, session_id, turn, step, claim_ids_json, returned_count, core_count, hard_count, soft_count, guard_count, query_tokens, elapsed_ms, truncated)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        randomUUID(), nowIso(), context.session_id ?? null,
+        Number.isInteger(context.turn) ? context.turn : null,
+        Number.isInteger(context.step) ? context.step : null,
+        JSON.stringify(selected.map((claim) => claim.id)),
+        selected.length, coreCount, hardCount, softCount,
+        guards.length, countTokens(text), Date.now() - started, ranked.length > selected.length ? 1 : 0,
+      );
+    } catch {
+      // 统计记录失败不影响检索。
+    }
     return {
       server_time: nowIso(),
       service_version: this.serviceVersion,

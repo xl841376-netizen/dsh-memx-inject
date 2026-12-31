@@ -140,6 +140,26 @@ CREATE TABLE IF NOT EXISTS meta (
   value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS retrieval_log (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  session_id TEXT,
+  turn INTEGER,
+  step INTEGER,
+  claim_ids_json TEXT NOT NULL,
+  returned_count INTEGER NOT NULL,
+  core_count INTEGER NOT NULL,
+  hard_count INTEGER NOT NULL,
+  soft_count INTEGER NOT NULL,
+  guard_count INTEGER NOT NULL,
+  query_tokens INTEGER,
+  elapsed_ms INTEGER,
+  truncated INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS retrieval_log_at ON retrieval_log(at);
+CREATE INDEX IF NOT EXISTS retrieval_log_session ON retrieval_log(session_id, at);
+
 CREATE TABLE IF NOT EXISTS claim_vectors (
   claim_id TEXT NOT NULL,
   claim_version INTEGER NOT NULL,

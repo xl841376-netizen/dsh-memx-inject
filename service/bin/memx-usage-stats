@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+const dshHome = process.env.DSH_HOME || join(homedir(), '.dsh');
+const args = process.argv.slice(2);
+let dbPath = join(dshHome, 'memx', 'memory.sqlite');
+let pushLogPath = process.env.MEMX_USAGE_LOG || join(dshHome, 'memx', 'push.jsonl');
+let since = '';
+let limit = 15;
+
+for (let i = 0; i < args.length; i += 1) {
+  const arg = args[i];
+  if (arg === '--help' || arg === '-h') {
+    process.stdout.write('Usage: memx-usage-stats [--db <sqlite>] [--push-log <jsonl>] [--since <iso-time>] [--limit <n>]\n');
+    process.exit(0);
+  } else if (arg === '--db') dbPath = args[++i];
+  else if (arg === '--push-log') pushLogPath = args[++i];
+  else if (arg === '--since') since = args[++i];
+  else if (arg === '--limit') limit = Number(args[++i]) || 15;
+  else {
+    process.stderr.write(`unknown argument: ${arg}\n`);
+    process.exit(2);
+  }
+}
+
+const top = (map, n) => [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, n);
+const report = { generated_at: new Date().toISOString(), since: since || null };
+
+if (fs.existsSync(dbPath)) {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const hasTable = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='retrieval_log'").get();
+    if (hasTable) {
+      const where = since ? 'WHERE at >= ?' : '';
+      const params = since ? [since] : [];
+      const summary = db.prepare(`
+        SELECT COUNT(*) AS retrieves,
+               COALESCE(SUM(returned_count), 0) AS returned_cards,
+               COALESCE(SUM(core_count), 0) AS core_cards,
+               COALESCE(SUM(hard_count), 0) AS hard_cards,
+               COALESCE(SUM(soft_count), 0) AS soft_cards,
+               SUM(CASE WHEN returned_count = 0 THEN 1 ELSE 0 END) AS empty_retrieves,
+               MIN(at) AS first_at, MAX(at) AS last_at
+        FROM retrieval_log ${where}
+      `).get(...params);
+      const rows = db.prepare(`SELECT session_id, claim_ids_json FROM retrieval_log ${where}`).all(...params);
+      const sessions = new Set();
+      const counts = new Map();
+      for (const row of rows) {
+        if (row.session_id) sessions.add(row.session_id);
+        try {
+          for (const id of JSON.parse(row.claim_ids_json)) counts.set(id, (counts.get(id) || 0) + 1);
+        } catch {}
+      }
+      report.service = {
+        ...summary,
+        sessions: sessions.size,
+        avg_cards_per_retrieve: summary.retrieves ? Number((summary.returned_cards / summary.retrieves).toFixed(2)) : 0,
+        top_claims: top(counts, limit).map(([id, count]) => ({ id, count })),
+      };
+    } else {
+      report.service = { error: 'retrieval_log table not created yet' };
+    }
+  } finally {
+    db.close();
+  }
+}
+
+if (fs.existsSync(pushLogPath)) {
+  const lines = fs.readFileSync(pushLogPath, 'utf8').split('\n');
+  const stats = {
+    retrieves: 0, injected: 0, empty: 0, cards: 0, repeating_cards: 0,
+    errors: 0, guard_blocks: 0, sessions: new Set(), top_claims: new Map(), guard_claims: new Map(),
+  };
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (since && entry.time && entry.time < since) continue;
+    if (entry.type === 'retrieve') {
+      stats.retrieves += 1;
+      if (entry.injected) stats.injected += 1; else stats.empty += 1;
+      stats.cards += entry.selected_count || 0;
+      stats.repeating_cards += entry.repeating_count || 0;
+      if (entry.session_id) stats.sessions.add(entry.session_id);
+      for (const id of entry.selected_claim_ids || []) {
+        stats.top_claims.set(id, (stats.top_claims.get(id) || 0) + 1);
+      }
+    } else if (entry.type === 'retrieve_error') {
+      stats.errors += 1;
+    } else if (entry.type === 'guard_block') {
+      stats.guard_blocks += 1;
+      if (entry.claim_id) stats.guard_claims.set(entry.claim_id, (stats.guard_claims.get(entry.claim_id) || 0) + 1);
+    }
+  }
+  report.plugin = {
+    retrieves: stats.retrieves,
+    injected: stats.injected,
+    empty: stats.empty,
+    cards: stats.cards,
+    repeating_cards: stats.repeating_cards,
+    errors: stats.errors,
+    guard_blocks: stats.guard_blocks,
+    sessions: stats.sessions.size,
+    top_claims: top(stats.top_claims, limit).map(([id, count]) => ({ id, count })),
+    top_guard_claims: top(stats.guard_claims, limit).map(([id, count]) => ({ id, count })),
+  };
+}
+
+process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);

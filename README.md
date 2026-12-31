@@ -113,6 +113,18 @@ node service/bin/memx-service \
 | `guardTtlMs` | `300000` | 没有 `expires_at` 的 guard 缓存时长 |
 | `observe` | `true` | 上报工具失败和用户纠正；无 service 时自动跳过 |
 | `observeBatchMs` / `observeBatchSize` | `1500` / `20` | observe 批量上报等待时间 / 条数阈值 |
+| `usageLog` | `~/.dsh/memx/push.jsonl` | 推送与 guard 使用记录（JSONL）；传文件路径可自定义，传 `false` 关闭。也可用环境变量 `MEMX_USAGE_LOG` |
+
+### 推送使用记录
+
+- 插件侧默认把每次 `retrieve`（含 0 条选中）、检索异常和 guard 拦截追加到 `~/.dsh/memx/push.jsonl`（权限 `0600`）；
+- 服务端每次 `retrieve` 返回的候选也会写入 SQLite 表 `retrieval_log`（记录候选 ID、core/hard/soft 数、guard 数、耗时和截断标记），不需要重启 DSH Web 即可开始统计；
+- 查看汇总统计（可直接在宿主机运行）：
+
+```bash
+node service/bin/memx-usage-stats
+# 可选：--since 2026-12-31T00:00:00Z --limit 10 --db <sqlite> --push-log <jsonl>
+```
 | `observeToolSuccess` | `false` | 是否也上报成功的工具调用 |
 | `searchK` | `10` | `/memory search` 的候选数 |
 | `asOf` / `cwd` | 无 / session cwd | 回放时间 / 工作目录覆盖（测试用） |

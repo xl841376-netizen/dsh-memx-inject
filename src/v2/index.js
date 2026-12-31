@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { buildV2Context } from './context.js';
 import { serviceRequest } from './client.js';
 import { selectClaims, renderBlock, headerTokenReserve } from './cards.js';
@@ -38,6 +41,29 @@ export function applyV2(ctx, config = {}) {
     : ['token-counts', 'as-of', renderFormat];
   const debug = config.debug === true || Boolean(process.env.MEMX_DEBUG);
   const log = debug ? (...args) => console.error('[memx-inject:v2]', ...args) : undefined;
+  const defaultUsageLogPath = process.env.MEMX_USAGE_LOG
+    || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'memx', 'push.jsonl');
+  const usageLogPath = config.usageLog === false
+    ? ''
+    : (typeof config.usageLog === 'string' && config.usageLog.length > 0
+      ? config.usageLog
+      : defaultUsageLogPath);
+  let usageLogDirReady = false;
+  const writeUsage = (entry) => {
+    if (!usageLogPath) return;
+    try {
+      if (!usageLogDirReady) {
+        fs.mkdirSync(dirname(usageLogPath), { recursive: true, mode: 0o700 });
+        usageLogDirReady = true;
+      }
+      fs.appendFileSync(usageLogPath, `${JSON.stringify({ time: new Date().toISOString(), ...entry })}\n`, {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+    } catch (e) {
+      log?.('usage log error:', e?.message ?? String(e));
+    }
+  };
 
   if (!serviceUrl && !serviceSocket) {
     log?.('v2 serviceUrl/serviceSocket is not configured; retrieve will be skipped');
@@ -106,7 +132,17 @@ export function applyV2(ctx, config = {}) {
         const matched = findGuard(guardCache.get(sid), exec, Date.now());
         if (!matched) return next();
         log?.(`guard matched claim=${matched.claim_id} tool=${exec.name}`);
-        return guardDecision(matched) ?? next();
+        const decision = guardDecision(matched);
+        if (decision) {
+          writeUsage({
+            type: 'guard_block',
+            session_id: sid,
+            claim_id: matched.claim_id,
+            tool: exec?.name,
+            decision: decision.kind,
+          });
+        }
+        return decision ?? next();
       } catch (e) {
         log?.('guard error:', e?.message ?? String(e));
         return next();
@@ -117,6 +153,7 @@ export function applyV2(ctx, config = {}) {
       if (!enabled || !base || base.kind !== 'enter') return base;
       if (!queryEveryStep && payload.step !== 1) return base;
       if (payload.signal?.aborted) return base;
+      let activeSid;
       try {
         const built = await buildV2Context(payload.agent, payload, {
           historyEvents,
@@ -126,6 +163,7 @@ export function applyV2(ctx, config = {}) {
           log,
         });
         const sid = String(built.context.session_id || 'default');
+        activeSid = sid;
         observeScopes.delete(sid);
         observeScopes.set(sid, built.context.scope);
         while (observeScopes.size > MAX_TRACKED_SESSIONS) {
@@ -190,12 +228,47 @@ export function applyV2(ctx, config = {}) {
           seen,
           nowMs: Number.isFinite(serverTimeMs) ? serverTimeMs : Date.now(),
         });
-        if (selection.selected.length === 0) {
+        const selected = selection.selected;
+        const coreCount = selected.filter((claim) => claim.memory_class === 'core').length;
+        const hardCount = selected.filter((claim) => claim.strength === 'hard').length;
+        const repeatingCount = selected.filter((claim) => claim.memory_class === 'core' || claim.strength === 'hard').length;
+        const usageRecord = {
+          version: 1,
+          type: 'retrieve',
+          session_id: sid,
+          turn: payload.turn,
+          step: payload.step,
+          request_id: request.request_id,
+          origin: built.context.origin,
+          parent_session_id: built.context.parent_session_id,
+          scope: built.context.scope,
+          selected_claim_ids: selected.map((claim) => claim.id).filter(Boolean),
+          selected_count: selected.length,
+          injected: selected.length > 0,
+          tokens: selection.tokens,
+          budget_tokens: requestBudget,
+          header_tokens: headerTokens,
+          service_claim_count: Array.isArray(response.claims) ? response.claims.length : 0,
+          service_guard_count: Array.isArray(response.guards) ? response.guards.length : 0,
+          excluded_count: excludeIds.length,
+          skipped: selection.skipped,
+          core_count: coreCount,
+          hard_count: hardCount,
+          soft_count: selected.filter((claim) => claim.memory_class !== 'core' && claim.strength !== 'hard').length,
+          repeating_count: repeatingCount,
+          query_tokens: response.meta?.query_tokens,
+          service_elapsed_ms: response.meta?.elapsed_ms,
+          truncated: response.meta?.truncated,
+          render: { format: renderFormat, version: renderVersion },
+          tokenizer,
+        };
+        if (selected.length === 0) {
+          writeUsage(usageRecord);
           log?.(`v2 retrieve: 0 selected (service claims=${Array.isArray(response.claims) ? response.claims.length : 0}, skipped=${selection.skipped})`);
           return base;
         }
 
-        const block = renderBlock(selection.selected);
+        const block = renderBlock(selected);
         const softIds = selection.softIds;
         for (const id of softIds) remember(seen, id);
         commitState(sid, { seen, generation: built.replaceGeneration });
@@ -223,9 +296,17 @@ export function applyV2(ctx, config = {}) {
             break;
           }
         }
+        writeUsage(usageRecord);
         log?.(`v2 retrieve: ${selection.selected.length} claims, ${selection.tokens} tokens`);
         return { ...base, messages: [...arr.slice(0, at), message, ...arr.slice(at)] };
       } catch (e) {
+        writeUsage({
+          type: 'retrieve_error',
+          session_id: activeSid,
+          turn: payload.turn,
+          step: payload.step,
+          error: String(e?.message ?? e).slice(0, 500),
+        });
         log?.('v2 error:', e?.message ?? String(e));
         return base;
       }
