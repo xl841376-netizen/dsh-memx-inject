@@ -7,6 +7,7 @@ import { startServer } from '../src/server.js';
 import { createModelClient, providerFromEnv } from '../src/model.js';
 import { EmbeddingIndex } from '../src/embedding.js';
 import { ObservationCompiler } from '../src/compiler.js';
+import { StrongPushManager } from '../src/strong-push.js';
 
 const HELP = `Usage: memx-service [options]
 
@@ -92,8 +93,28 @@ const embedding = embeddingEnabled ? new EmbeddingIndex({
   log,
 }) : null;
 const embeddingMinScoreRaw = Number(process.env.MEMX_EMBEDDING_MIN_SCORE);
+const strongPushEnabled = process.env.MEMX_STRONG_PUSH_ENABLED !== '0';
+const strongPushBaseUrl = process.env.MEMX_STRONG_PUSH_BASE_URL || 'http://127.0.0.1:3425/v1';
+const strongPushModel = process.env.MEMX_STRONG_PUSH_MODEL || 'group/auto-pool';
+const strongPushClient = strongPushEnabled
+  ? createModelClient({
+    baseUrl: strongPushBaseUrl,
+    model: strongPushModel,
+    ...(process.env.MEMX_STRONG_PUSH_API_KEY ? { apiKey: process.env.MEMX_STRONG_PUSH_API_KEY } : {}),
+    timeoutMs: Number(process.env.MEMX_STRONG_PUSH_TIMEOUT_MS || 45000),
+  })
+  : null;
+const strongPushLog = (...args) => process.stderr.write(`[memx-strong-push] ${args.join(' ')}\n`);
+const strongPush = new StrongPushManager({
+  client: strongPushClient,
+  stepInterval: Number(process.env.MEMX_STRONG_PUSH_STEP_INTERVAL || 8),
+  maxItems: Number(process.env.MEMX_STRONG_PUSH_MAX_ITEMS || 3),
+  minIntervalMs: Number(process.env.MEMX_STRONG_PUSH_MIN_INTERVAL_MS || 20000),
+  log: strongPushLog,
+});
 const service = new MemoryService(db, {
   embeddingIndex: embedding,
+  strongPush,
   ...(Number.isFinite(embeddingMinScoreRaw) && process.env.MEMX_EMBEDDING_MIN_SCORE !== ''
     ? { embeddingMinScore: embeddingMinScoreRaw }
     : {}),

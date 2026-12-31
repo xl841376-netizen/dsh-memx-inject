@@ -441,6 +441,7 @@ export class MemoryService {
     this.embeddingMinScore = Number.isFinite(options.embeddingMinScore) ? options.embeddingMinScore : 0.34;
     this.embeddingFloor = Number.isFinite(options.embeddingFloor) ? options.embeddingFloor : 0.36;
     this.embeddingRelativeGap = Number.isFinite(options.embeddingRelativeGap) ? options.embeddingRelativeGap : 0.12;
+    this.strongPush = options.strongPush || null;
   }
 
   health() {
@@ -570,20 +571,38 @@ export class MemoryService {
     const fts = this.ftsRanks(text, { ...options, limit: 500 });
     const vectorText = vectorQueryText(context) || text;
     const vectors = this.embeddingIndex ? await this.embeddingIndex.queryScores(claims, vectorText) : new Map();
+    const strongEnabled = this.strongPush?.enabled === true;
+    const strongIds = strongEnabled ? this.strongPush.consume(context.session_id) : [];
+    const strongIdSet = new Set(strongIds);
     const ranked = this.rankClaims(claims, { text, context, fts, vectors })
       .filter((claim) => (typeof claim.match_reason === 'string' && claim.match_reason.length > 0)
-        || claim.memory_class === 'core' || claim.strength === 'hard');
+        || strongIdSet.has(claim.id)
+        || (!strongEnabled && (claim.memory_class === 'core' || claim.strength === 'hard')));
     ranked.sort((a, b) => {
-      const aStrong = a.memory_class === 'core' || a.strength === 'hard' ? 1 : 0;
-      const bStrong = b.memory_class === 'core' || b.strength === 'hard' ? 1 : 0;
-      if (bStrong !== aStrong) return bStrong - aStrong;
+      if (strongEnabled) {
+        const aPicked = strongIdSet.has(a.id) ? 1 : 0;
+        const bPicked = strongIdSet.has(b.id) ? 1 : 0;
+        if (bPicked !== aPicked) return bPicked - aPicked;
+      } else {
+        const aStrong = a.memory_class === 'core' || a.strength === 'hard' ? 1 : 0;
+        const bStrong = b.memory_class === 'core' || b.strength === 'hard' ? 1 : 0;
+        if (bStrong !== aStrong) return bStrong - aStrong;
+      }
       if (b.score !== a.score) return b.score - a.score;
       const at = String(a.observed_at ?? '');
       const bt = String(b.observed_at ?? '');
       if (at !== bt) return bt.localeCompare(at);
       return String(a.id).localeCompare(String(b.id));
     });
-    const selected = ranked.slice(0, k);
+    // 强推项必须全部进入本次结果（不受普通 k 截断挤掉），普通相关项补足剩余名额。
+    const picked = strongIds
+      .map((id) => ranked.find((claim) => claim.id === id))
+      .filter(Boolean);
+    const rest = ranked.filter((claim) => !strongIdSet.has(claim.id));
+    const selected = [...picked, ...rest.slice(0, Math.max(0, k - picked.length))];
+    if (strongEnabled) {
+      this.strongPush.observe(context.session_id, context, claims);
+    }
     const guards = [];
     const seenGuards = new Set();
     for (const claim of claims) {
