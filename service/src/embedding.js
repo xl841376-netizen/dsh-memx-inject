@@ -1,5 +1,4 @@
 import { claimFromRow, nowIso } from './db.js';
-import { serializeCard } from '../../src/v2/cards.js';
 
 function vectorToBuffer(vector) {
   const floats = new Float32Array(vector);
@@ -30,8 +29,13 @@ function cosine(left, right) {
   return dot / Math.sqrt(a * b);
 }
 
-function embeddingText(claim) {
-  return serializeCard(claim).slice(0, 4000);
+export function embeddingText(claim) {
+  const title = typeof claim.title === 'string' ? claim.title.trim() : '';
+  const fields = [
+    claim.gist, claim.applies_when, claim.must, claim.must_not, claim.instead, claim.because, claim.symptom,
+  ].filter((value) => typeof value === 'string' && value.trim().length > 0);
+  // 只用自然语言字段，避免 JSON 键名、scope、status 等元数据干扰向量语义。
+  return [title, title, ...fields].filter(Boolean).join('。').slice(0, 2000);
 }
 
 /**

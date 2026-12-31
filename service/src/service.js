@@ -158,6 +158,15 @@ function retrieveQueryText(context) {
   ].join('');
 }
 
+// 向量语义检索只编码最新用户输入，避免工具文件名和上一轮话题稀释当前意图。
+function vectorQueryText(context) {
+  if (!isObject(context) || !isObject(context.recent)) return '';
+  const users = (Array.isArray(context.recent.users) ? context.recent.users : [])
+    .map((item) => (typeof item?.text === 'string' ? item.text.trim() : ''))
+    .filter(Boolean);
+  return (users.at(-1) ?? '').slice(0, 1500);
+}
+
 const STOP_TOKENS = new Set([
   'the', 'and', 'for', 'are', 'was', 'were', 'with', 'that', 'this', 'from', 'have', 'has', 'had',
   'not', 'but', 'you', 'your', 'can', 'could', 'should', 'would', 'will', 'what', 'when', 'how', 'why',
@@ -429,6 +438,9 @@ export class MemoryService {
     this.tokenizer = TOKENIZER_ID;
     this.serviceVersion = options.serviceVersion || SERVICE_VERSION;
     this.embeddingIndex = options.embeddingIndex || null;
+    this.embeddingMinScore = Number.isFinite(options.embeddingMinScore) ? options.embeddingMinScore : 0.34;
+    this.embeddingFloor = Number.isFinite(options.embeddingFloor) ? options.embeddingFloor : 0.36;
+    this.embeddingRelativeGap = Number.isFinite(options.embeddingRelativeGap) ? options.embeddingRelativeGap : 0.12;
   }
 
   health() {
@@ -485,6 +497,14 @@ export class MemoryService {
     const strict = options.strict !== false;
     const fts = options.fts instanceof Map ? options.fts : new Map();
     const vectors = options.vectors instanceof Map ? options.vectors : new Map();
+    // 语义相似度随查询措辞变化较大：用“本次最高分 - 相对差”加绝对下限过滤，避免固定阈值过严或过松。
+    let maxVector = 0;
+    for (const value of vectors.values()) {
+      if (typeof value === 'number' && Number.isFinite(value) && value > maxVector) maxVector = value;
+    }
+    const vectorFloor = maxVector >= this.embeddingMinScore
+      ? Math.max(this.embeddingFloor, maxVector - this.embeddingRelativeGap)
+      : Number.POSITIVE_INFINITY;
     const ranked = [];
     for (const claim of claims) {
       let score = priorityBonus(claim);
@@ -494,10 +514,10 @@ export class MemoryService {
         score += Math.max(0, -bm) * 40;
       }
       const vector = vectors.get(claim.id);
-      const vectorHit = typeof vector === 'number' && Number.isFinite(vector) && vector >= 0.35;
+      const vectorHit = typeof vector === 'number' && Number.isFinite(vector) && vector >= vectorFloor;
       if (vectorHit) {
-        score += Math.max(0, vector) * 500 * (this.embeddingIndex?.weight ?? 0.75);
-        reasons.push('vector');
+        score += Math.max(0, vector - 0.3) * 400 * (this.embeddingIndex?.weight ?? 0.75) / 0.75;
+        reasons.push(`vector:${vector.toFixed(2)}`);
       }
       const { titleHits, bodyHits } = keywordBreakdown(claim, tokens);
       if (titleHits > 0) {
@@ -548,7 +568,8 @@ export class MemoryService {
     const options = { scopeJson: scope.json, asOf, exclude };
     const claims = this.activeRows({ ...options, limit: 5000 });
     const fts = this.ftsRanks(text, { ...options, limit: 500 });
-    const vectors = this.embeddingIndex ? await this.embeddingIndex.queryScores(claims, text) : new Map();
+    const vectorText = vectorQueryText(context) || text;
+    const vectors = this.embeddingIndex ? await this.embeddingIndex.queryScores(claims, vectorText) : new Map();
     const ranked = this.rankClaims(claims, { text, context, fts, vectors })
       .filter((claim) => (typeof claim.match_reason === 'string' && claim.match_reason.length > 0)
         || claim.memory_class === 'core' || claim.strength === 'hard');

@@ -91,7 +91,13 @@ const embedding = embeddingEnabled ? new EmbeddingIndex({
   weight: Number(process.env.MEMX_EMBEDDING_WEIGHT || 0.75),
   log,
 }) : null;
-const service = new MemoryService(db, { embeddingIndex: embedding });
+const embeddingMinScoreRaw = Number(process.env.MEMX_EMBEDDING_MIN_SCORE);
+const service = new MemoryService(db, {
+  embeddingIndex: embedding,
+  ...(Number.isFinite(embeddingMinScoreRaw) && process.env.MEMX_EMBEDDING_MIN_SCORE !== ''
+    ? { embeddingMinScore: embeddingMinScoreRaw }
+    : {}),
+});
 const compilerMode = (process.env.MEMX_LLM_MODE || (llmProvider ? 'llm' : 'off')).toLowerCase();
 const compiler = compilerMode === 'llm' && llmProvider ? new ObservationCompiler({
   db,
